@@ -10,7 +10,6 @@ import {
     LuckyDrawLiveSignal,
     LuckyDrawScope,
     defaultLuckyDrawConfig,
-    extractBgUrl,
     fetchLuckyDrawConfig,
     fetchLuckyDrawEntries,
     fetchLuckyDrawLiveSignal,
@@ -43,7 +42,6 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
     const [controlsVisible, setControlsVisible] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [isMuted, setIsMuted] = useState(false);
-    const [posterMeta, setPosterMeta] = useState<{ url: string; ratio: number; isPortrait: boolean } | null>(null);
 
     const wheelCanvasRef = useRef<HTMLCanvasElement>(null);
     const wheelContainerRef = useRef<HTMLDivElement>(null);
@@ -126,33 +124,6 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
     );
 
     useEffect(() => {
-        const bgUrl = extractBgUrl(config.bg_image);
-        if (!bgUrl) {
-            setPosterMeta(null);
-            return;
-        }
-        let cancelled = false;
-        const img = new Image();
-        img.onload = () => {
-            if (cancelled) return;
-            const w = img.naturalWidth || 1;
-            const h = img.naturalHeight || 1;
-            setPosterMeta({
-                url: bgUrl,
-                ratio: w / h,
-                isPortrait: h > w * 1.05,
-            });
-        };
-        img.onerror = () => {
-            if (!cancelled) setPosterMeta(null);
-        };
-        img.src = bgUrl;
-        return () => {
-            cancelled = true;
-        };
-    }, [config.bg_image]);
-
-    useEffect(() => {
         drawWheel(rotationRef.current, highlightedSliceIdx);
         const onResize = () => drawWheel(rotationRef.current, highlightedSliceIdx);
         window.addEventListener('resize', onResize);
@@ -166,7 +137,7 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
             window.removeEventListener('resize', onResize);
             ro?.disconnect();
         };
-    }, [drawWheel, highlightedSliceIdx, posterMeta?.isPortrait]);
+    }, [drawWheel, highlightedSliceIdx]);
 
     const loadStaticData = useCallback(async () => {
         try {
@@ -481,8 +452,6 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
         );
     }
 
-    const isPortraitDualStage = Boolean(posterMeta?.isPortrait && posterMeta.url);
-
     return (
         <div
             onMouseMove={handleMouseActivity}
@@ -492,22 +461,9 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
                 background: config.bg_image?.startsWith('url(') ? undefined : config.bg_image || EMERALD_VELVET_BG,
                 backgroundImage: config.bg_image?.startsWith('url(') ? config.bg_image : undefined,
                 backgroundSize: 'cover',
-                backgroundPosition: isPortraitDualStage ? 'top center' : 'center',
+                backgroundPosition: 'center',
             }}
         >
-            {/* Adaptive Ambient Atmospheric Backdrop for Widescreen LED Stage when using Portrait Posters */}
-            {isPortraitDualStage && posterMeta?.url && (
-                <div className="hidden lg:block fixed inset-0 pointer-events-none z-0 overflow-hidden bg-slate-900">
-                    <img
-                        src={posterMeta.url}
-                        alt=""
-                        aria-hidden="true"
-                        className="w-full h-full object-cover blur-3xl scale-110 brightness-90 saturate-125"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-br from-cyan-950/35 via-slate-950/30 to-emerald-950/45" />
-                </div>
-            )}
-
             {/* Backdrop Tint Overlay */}
             <div
                 className="fixed inset-0 pointer-events-none z-0 transition-colors duration-300"
@@ -521,9 +477,8 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
 
             {/* Hover-Only Subtle Stage Controls (invisible when mouse rests for pure LED output) */}
             <div
-                className={`fixed top-5 right-5 z-[60] flex items-center gap-2 transition-opacity duration-500 ${
-                    controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
-                }`}
+                className={`fixed top-5 right-5 z-[60] flex items-center gap-2 transition-opacity duration-500 ${controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                    }`}
             >
                 <button
                     type="button"
@@ -546,90 +501,53 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
                 </button>
             </div>
 
-            {/* PURE STAGE DISPLAY: ADAPTIVE DUAL-ZONE POSTER + WHEEL (16:9 LED) OR CLASSIC FULL-BLEED */}
-            <div
-                className={`relative z-10 h-screen w-full flex items-center justify-center ${
-                    isPortraitDualStage
-                        ? 'flex-col lg:flex-row lg:gap-10 xl:gap-14 px-6 lg:px-10 xl:px-16 py-4'
-                        : 'flex-col px-6'
-                }`}
-            >
-                {/* Left Framed Uncropped Portrait Poster (16:9 / LED desktop & landscape projector) */}
-                {isPortraitDualStage && posterMeta?.url && (
-                    <div className="hidden lg:flex flex-shrink-0 items-center justify-center">
-                        <div
-                            className="h-[84vh] max-h-[840px] max-w-[38vw] rounded-[28px] overflow-hidden shadow-[0_28px_80px_rgba(6,38,48,0.45)] ring-4 ring-white/90 bg-white"
-                            style={{ aspectRatio: String(posterMeta.ratio || 723 / 1024) }}
-                        >
-                            <img
-                                src={posterMeta.url}
-                                alt={config.title || 'Event Poster'}
-                                className="w-full h-full object-contain bg-white"
-                            />
+            {/* PURE STAGE DISPLAY: ONLY EVENT TITLE + GIANT WHEEL OVER FULL-BLEED BACKGROUND */}
+            <div className="relative z-10 h-screen w-full flex flex-col items-center justify-center px-6">
+                {/* Event Title */}
+                {config.title.trim().length > 0 && (
+                    <div
+                        className="w-full flex justify-center z-20 mb-4"
+                        style={{ paddingTop: `${Math.max(8, (config.title_pos ?? 16) - 8)}px` }}
+                    >
+                        <div className="px-8 py-2 rounded-full bg-emerald-950/82 border border-amber-300/60 backdrop-blur-md shadow-2xl">
+                            <h1
+                                className="font-black tracking-wide text-center leading-tight"
+                                style={{
+                                    fontSize: `${Math.max(24, (config.title_size ?? 28) + 4)}px`,
+                                    color: config.title_color || '#fef3c7',
+                                }}
+                            >
+                                {config.title}
+                            </h1>
                         </div>
                     </div>
                 )}
 
-                {/* Right / Center Stage: ONLY Event Title + Giant Wheel */}
-                <div className={`flex flex-col items-center justify-center ${isPortraitDualStage ? 'lg:flex-1 lg:min-w-0 h-full w-full' : 'h-full w-full'}`}>
-                    {/* Event Title */}
-                    {config.title.trim().length > 0 && (
+                {/* Giant Wheel Stage */}
+                <div className="flex-1 w-full flex items-center justify-center pb-4 min-h-0">
+                    <div className="w-[min(74vh,680px)] h-[min(74vh,680px)] relative flex items-center justify-center">
+                        {/* Animated Top Pointer */}
                         <div
-                            className={`w-full flex justify-center z-20 ${isPortraitDualStage ? 'mb-3 lg:mb-4' : 'mb-4'}`}
-                            style={{ paddingTop: `${Math.max(8, (config.title_pos ?? 16) - 8)}px` }}
-                        >
-                            <div
-                                className={`px-8 py-2 rounded-full backdrop-blur-md shadow-2xl border ${
-                                    isPortraitDualStage
-                                        ? 'bg-slate-950/84 border-amber-300/70'
-                                        : 'bg-emerald-950/82 border-amber-300/60'
-                                }`}
-                            >
-                                <h1
-                                    className="font-black tracking-wide text-center leading-tight"
-                                    style={{
-                                        fontSize: `${Math.max(24, (config.title_size ?? 28) + 4)}px`,
-                                        color: config.title_color || '#fef3c7',
-                                    }}
-                                >
-                                    {config.title}
-                                </h1>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Giant Wheel Stage */}
-                    <div className="flex-1 w-full flex items-center justify-center pb-4 min-h-0">
-                        <div
-                            className={`relative flex items-center justify-center ${
-                                isPortraitDualStage
-                                    ? 'w-[min(70vh,620px)] h-[min(70vh,620px)] lg:w-[min(72vh,600px)] lg:h-[min(72vh,600px)] xl:w-[min(76vh,680px)] xl:h-[min(76vh,680px)]'
-                                    : 'w-[min(78vh,720px)] h-[min(78vh,720px)]'
+                            className={`absolute top-0 left-1/2 -translate-x-1/2 -translate-y-4 z-30 drop-shadow-[0_8px_16px_rgba(0,0,0,0.5)] pointer-events-none flex flex-col items-center transition-transform duration-75 ${
+                                pointerBounce ? '-rotate-12 scale-105' : 'rotate-0'
                             }`}
                         >
-                            {/* Animated Top Pointer */}
-                            <div
-                                className={`absolute top-0 left-1/2 -translate-x-1/2 -translate-y-4 z-30 drop-shadow-[0_8px_16px_rgba(0,0,0,0.5)] pointer-events-none flex flex-col items-center transition-transform duration-75 ${
-                                    pointerBounce ? '-rotate-12 scale-105' : 'rotate-0'
-                                }`}
-                            >
-                                <div className="w-6 h-6 rounded-full bg-amber-300 border-2 border-emerald-950 -mb-2.5 shadow" />
-                                <div className="w-0 h-0 border-l-[20px] border-l-transparent border-r-[20px] border-r-transparent border-t-[46px] border-t-rose-700" />
-                            </div>
+                            <div className="w-6 h-6 rounded-full bg-amber-300 border-2 border-emerald-950 -mb-2.5 shadow" />
+                            <div className="w-0 h-0 border-l-[20px] border-l-transparent border-r-[20px] border-r-transparent border-t-[46px] border-t-rose-700" />
+                        </div>
 
-                            {/* Golden Halo Rim */}
-                            <div
-                                ref={wheelContainerRef}
-                                className="w-full h-full rounded-full p-3 bg-gradient-to-br from-amber-200 via-amber-400 to-amber-200 shadow-[0_28px_80px_rgba(15,35,28,0.55)] relative flex items-center justify-center"
-                            >
-                                <div className="w-full h-full rounded-full bg-emerald-950 overflow-hidden flex items-center justify-center relative">
-                                    <canvas ref={wheelCanvasRef} className="block" />
-                                </div>
-                                <div className="absolute w-16 h-16 rounded-full bg-gradient-to-br from-emerald-900 to-emerald-950 border-2 border-amber-300 shadow-[0_0_24px_rgba(0,0,0,0.5)] flex items-center justify-center pointer-events-none">
-                                    <span className="text-[11px] font-black tracking-widest text-amber-200 uppercase">
-                                        {scope === 'home' ? 'ZTO' : 'DRAW'}
-                                    </span>
-                                </div>
+                        {/* Golden Halo Rim */}
+                        <div
+                            ref={wheelContainerRef}
+                            className="w-full h-full rounded-full p-3 bg-gradient-to-br from-amber-200 via-amber-400 to-amber-200 shadow-[0_28px_80px_rgba(15,35,28,0.55)] relative flex items-center justify-center"
+                        >
+                            <div className="w-full h-full rounded-full bg-emerald-950 overflow-hidden flex items-center justify-center relative">
+                                <canvas ref={wheelCanvasRef} className="block" />
+                            </div>
+                            <div className="absolute w-16 h-16 rounded-full bg-gradient-to-br from-emerald-900 to-emerald-950 border-2 border-amber-300 shadow-[0_0_24px_rgba(0,0,0,0.5)] flex items-center justify-center pointer-events-none">
+                                <span className="text-[11px] font-black tracking-widest text-amber-200 uppercase">
+                                    {scope === 'home' ? 'ZTO' : 'DRAW'}
+                                </span>
                             </div>
                         </div>
                     </div>
@@ -639,14 +557,12 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
             {/* FULL-STAGE WINNER CELEBRATION REVEAL (Controlled remotely from Admin Console) */}
             <div
                 aria-hidden={!winnerModalOpen}
-                className={`fixed inset-0 z-[100] flex items-center justify-center bg-black/82 backdrop-blur-md transition-all duration-500 ${
-                    winnerModalOpen ? 'visible opacity-100 pointer-events-auto' : 'invisible opacity-0 pointer-events-none'
-                }`}
+                className={`fixed inset-0 z-[100] flex items-center justify-center bg-black/82 backdrop-blur-md transition-all duration-500 ${winnerModalOpen ? 'visible opacity-100 pointer-events-auto' : 'invisible opacity-0 pointer-events-none'
+                    }`}
             >
                 <div
-                    className={`w-[92%] max-w-4xl max-h-[88vh] rounded-3xl border-4 border-amber-300 flex flex-col relative overflow-hidden transition-all duration-700 ${
-                        winnerModalOpen ? 'scale-100 translate-y-0 opacity-100' : 'scale-75 translate-y-8 opacity-0'
-                    } bg-gradient-to-br from-emerald-950 via-emerald-900 to-teal-950 shadow-[0_30px_100px_rgba(245,158,11,0.35)]`}
+                    className={`w-[92%] max-w-4xl max-h-[88vh] rounded-3xl border-4 border-amber-300 flex flex-col relative overflow-hidden transition-all duration-700 ${winnerModalOpen ? 'scale-100 translate-y-0 opacity-100' : 'scale-75 translate-y-8 opacity-0'
+                        } bg-gradient-to-br from-emerald-950 via-emerald-900 to-teal-950 shadow-[0_30px_100px_rgba(245,158,11,0.35)]`}
                 >
                     <div
                         className="absolute -inset-24 opacity-20 pointer-events-none animate-[spin_28s_linear_infinite]"

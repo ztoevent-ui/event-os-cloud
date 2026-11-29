@@ -211,97 +211,82 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
 
     return (
         <div
-            className="min-h-[100dvh] relative overflow-x-hidden flex flex-col items-center justify-center p-4 sm:p-6 font-sans"
+            className="min-h-[100dvh] relative overflow-x-hidden flex flex-col items-center justify-start md:justify-center font-sans"
             style={
                 !hasCustomBgUrl
                     ? {
-                          background:
-                              config?.bg_image ||
-                              'linear-gradient(180deg, #022c22 0%, #064e3b 50%, #042f2e 100%)',
+                        background:
+                            config?.bg_image ||
+                            'linear-gradient(180deg, #022c22 0%, #064e3b 50%, #042f2e 100%)',
+                    }
+                    : {
+                          background: isPortraitPoster
+                              ? '#052e2b'
+                              : 'linear-gradient(180deg, #dff4ff 0%, #b7e6fa 26%, #2f8a47 46%, #186336 74%, #0b3c25 100%)',
                       }
-                    : undefined
             }
         >
-            {/* Adaptive Blurred Ambient Poster Backdrop (fits any phone/tablet/desktop ratio seamlessly without edge clipping) */}
+            {/* Desktop / Tablet: True Full-Bleed Background (no framed boxes) */}
             {hasCustomBgUrl && posterMeta?.url && (
-                <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden bg-slate-900">
+                <div className="hidden md:block fixed inset-0 pointer-events-none z-0 overflow-hidden">
                     <img
                         src={posterMeta.url}
                         alt=""
                         aria-hidden="true"
-                        className={`w-full h-full object-cover ${
-                            isPortraitPoster
-                                ? 'blur-3xl scale-110 brightness-90 saturate-125'
-                                : 'brightness-75'
-                        }`}
+                        className="w-full h-full object-cover object-center"
                     />
-                    <div className="absolute inset-0 bg-gradient-to-b from-cyan-950/30 via-slate-950/35 to-emerald-950/50" />
+                    <div className="absolute inset-0 bg-slate-950/18" />
                 </div>
             )}
 
-            {/* Main Foreground Container */}
+            {/* Mobile Portrait (< md): Full-Width Seamless Artwork (no floating card border) */}
+            {hasCustomBgUrl && posterMeta?.url && (
+                isPortraitPoster ? (
+                    <div className="md:hidden fixed inset-0 pointer-events-none z-0 overflow-hidden">
+                        <img
+                            src={posterMeta.url}
+                            alt=""
+                            aria-hidden="true"
+                            className="w-full h-full object-cover object-top"
+                        />
+                        <div className="absolute inset-0 bg-slate-950/25" />
+                    </div>
+                ) : (
+                    <div className="md:hidden relative w-full z-0 flex-shrink-0">
+                        <img
+                            src={posterMeta.url}
+                            alt={displayTitle}
+                            className="w-full h-auto block select-none"
+                        />
+                        <div
+                            className="h-10 -mt-10 relative z-10 pointer-events-none"
+                            style={{
+                                background:
+                                    'linear-gradient(to bottom, rgba(47, 138, 71, 0) 0%, rgba(42, 132, 68, 0.92) 78%, #288043 100%)',
+                            }}
+                        />
+                    </div>
+                )
+            )}
+
+            {/* Check-In Form / Status Card */}
             <div
-                className={`relative z-10 w-full flex flex-col items-center justify-center ${
-                    isPortraitPoster
-                        ? 'max-w-4xl md:flex-row gap-3.5 md:gap-8 lg:gap-12 py-2 md:py-0'
-                        : 'max-w-md'
+                className={`relative z-10 w-full flex flex-col items-center px-4 pb-8 ${
+                    hasCustomBgUrl && !isPortraitPoster ? 'pt-3 md:py-6' : 'pt-8 md:py-6 my-auto'
                 }`}
             >
-                {/* Framed Uncropped Portrait Poster (Stacked Above Form on Mobile, Side-by-Side on Tablet/Desktop) */}
-                {isPortraitPoster && posterMeta?.url && (
-                    <div className="flex flex-shrink-0 items-center justify-center">
-                        <div
-                            className="h-[40svh] min-h-[245px] max-h-[360px] md:h-[78vh] md:max-h-[680px] rounded-[20px] md:rounded-[24px] overflow-hidden shadow-[0_18px_50px_rgba(6,38,48,0.45)] ring-[3px] md:ring-4 ring-white/95 bg-white"
-                            style={{ aspectRatio: String(posterMeta.ratio || 723 / 1024) }}
-                        >
-                            <img
-                                src={posterMeta.url}
-                                alt={displayTitle}
-                                className="w-full h-full object-contain bg-white"
-                            />
-                        </div>
-                    </div>
-                )}
-
-                {/* Check-In Form / Status Card */}
-                <div
-                    className={`w-full max-w-[366px] sm:max-w-md rounded-3xl overflow-hidden transition-all ${
-                        isPortraitPoster
-                            ? 'bg-white/94 backdrop-blur-md shadow-[0_22px_60px_rgba(6,38,48,0.45)] border-2 border-white/95'
-                            : 'bg-white/95 backdrop-blur-md shadow-[0_25px_70px_rgba(0,0,0,0.45)] border-2 border-amber-300/80'
-                    }`}
-                >
+                <div className="w-full max-w-[380px] sm:max-w-md rounded-3xl overflow-hidden bg-white/95 backdrop-blur-md shadow-[0_24px_65px_rgba(6,38,48,0.38)] border-2 border-white/95">
                     {/* Header Banner */}
-                    <div
-                        className={`text-center relative ${
-                            isPortraitPoster
-                                ? 'bg-gradient-to-r from-teal-700 via-cyan-700 to-blue-900 px-4 py-3 sm:px-5 sm:py-4 border-b border-cyan-200/40'
-                                : 'bg-emerald-950 px-6 py-7 border-b border-amber-300/40'
-                        }`}
-                    >
-                        <div
-                            className={`inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full ${
-                                isPortraitPoster
-                                    ? 'bg-white/15 border border-white/30 text-amber-200 mb-1.5 sm:mb-2'
-                                    : 'bg-amber-400/15 border border-amber-300/40 text-amber-300 mb-3'
-                            }`}
-                        >
+                    <div className="bg-gradient-to-r from-teal-700 via-cyan-700 to-blue-900 px-5 py-4 sm:px-6 sm:py-5 border-b border-cyan-200/35 text-center relative">
+                        <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] px-3 py-1 rounded-full bg-white/15 border border-white/30 text-amber-200 mb-2">
                             <i className="fa-solid fa-crown" />
                             Lucky Draw Check-In
                         </div>
-                        <h1
-                            className={`font-black text-white leading-snug ${
-                                isPortraitPoster ? 'text-base sm:text-2xl' : 'text-2xl'
-                            }`}
-                        >
+                        <h1 className="font-black text-white leading-snug text-lg sm:text-2xl">
                             {displayTitle}
                         </h1>
                         {projectInfo?.venue && (
-                            <p
-                                className={`text-[11px] sm:text-xs font-medium mt-0.5 sm:mt-1 ${
-                                    isPortraitPoster ? 'text-cyan-100/90' : 'text-emerald-200/80'
-                                }`}
-                            >
+                            <p className="text-[11px] sm:text-xs font-medium mt-1 text-cyan-100/90">
                                 <i className="fa-solid fa-location-dot text-amber-300 mr-1.5" />
                                 {projectInfo.venue}
                             </p>
@@ -309,43 +294,11 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
                     </div>
 
                     {/* Body */}
-                    <div className={isPortraitPoster ? 'p-4 sm:p-6' : 'p-6 sm:p-7'}>
+                    <div className="p-5 sm:p-6">
                         {!result ? (
-                            <form onSubmit={handleSubmit} className={isPortraitPoster ? 'space-y-3 sm:space-y-4' : 'space-y-5'}>
-                                <div
-                                    className={`rounded-2xl text-[11px] sm:text-xs leading-relaxed border ${
-                                        isPortraitPoster
-                                            ? 'bg-cyan-50/90 border-cyan-200 p-2.5 sm:p-3 text-slate-800'
-                                            : 'bg-emerald-50 border-emerald-200 p-3.5 text-emerald-900'
-                                    }`}
-                                >
-                                    {config?.rule_filter_master_list ? (
-                                        <>
-                                            <span
-                                                className={`font-black block mb-0.5 ${
-                                                    isPortraitPoster ? 'text-teal-900' : 'text-emerald-950'
-                                                }`}
-                                            >
-                                                Registered Guest Verification Enabled
-                                            </span>
-                                            Please key in your <strong>Full Name</strong> exactly as registered. Only one submission per phone is permitted.
-                                        </>
-                                    ) : (
-                                        <>
-                                            <span
-                                                className={`font-black block mb-0.5 ${
-                                                    isPortraitPoster ? 'text-teal-900' : 'text-emerald-950'
-                                                }`}
-                                            >
-                                                Event Lucky Draw Check-In
-                                            </span>
-                                            Key in your <strong>Full Name</strong> below to join the Lucky Draw Wheel! One submission per device.
-                                        </>
-                                    )}
-                                </div>
-
+                            <form onSubmit={handleSubmit} className="space-y-4">
                                 <div>
-                                    <label className="block text-[11px] sm:text-xs font-black uppercase tracking-wider text-gray-700 mb-1">
+                                    <label className="block text-xs font-black uppercase tracking-wider text-gray-700 mb-1.5">
                                         Full Name <span className="text-rose-600">*</span>
                                     </label>
                                     <input
@@ -356,11 +309,7 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
                                         value={fullName}
                                         onChange={(e) => setFullName(e.target.value)}
                                         placeholder="e.g. Afi Agham"
-                                        className={`w-full px-3.5 py-2.5 sm:px-4 sm:py-3 text-sm sm:text-base font-bold text-gray-900 bg-white border-2 border-gray-200 rounded-xl outline-none transition ${
-                                            isPortraitPoster
-                                                ? 'focus:border-teal-600 focus:ring-2 focus:ring-cyan-200'
-                                                : 'focus:border-emerald-700 focus:ring-2 focus:ring-emerald-200'
-                                        }`}
+                                        className="w-full px-4 py-3 text-base font-bold text-gray-900 bg-white border-2 border-gray-200 rounded-xl outline-none transition focus:border-teal-600 focus:ring-2 focus:ring-cyan-200"
                                     />
                                 </div>
 
@@ -373,11 +322,7 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
                                 <button
                                     type="submit"
                                     disabled={submitting}
-                                    className={`w-full disabled:opacity-60 text-sm sm:text-base font-black py-3 sm:py-3.5 rounded-xl shadow-lg border-b-4 transition flex items-center justify-center gap-2 ${
-                                        isPortraitPoster
-                                            ? 'bg-gradient-to-r from-teal-600 via-cyan-700 to-blue-900 hover:from-teal-500 hover:to-blue-800 text-amber-200 border-blue-950'
-                                            : 'bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900 hover:from-emerald-800 hover:to-teal-800 text-amber-200 border-emerald-950'
-                                    }`}
+                                    className="w-full disabled:opacity-60 text-base font-black py-3.5 rounded-xl shadow-lg border-b-4 transition flex items-center justify-center gap-2 bg-gradient-to-r from-teal-600 via-cyan-700 to-blue-900 hover:from-teal-500 hover:to-blue-800 text-amber-200 border-blue-950"
                                 >
                                     {submitting ? (
                                         <>
@@ -399,13 +344,13 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
                                         </div>
                                         <div>
                                             <span className="inline-block bg-emerald-100 text-emerald-900 text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-full mb-2">
-                                                Verified &amp; Active
+                                                Checked In
                                             </span>
                                             <h2 className="text-xl font-black text-gray-900">
                                                 {result.matchedMasterName || result.enteredName}
                                             </h2>
                                             <p className="text-sm text-gray-600 mt-1.5">
-                                                You have been verified and added straight to the official <strong>Lucky Draw Wheel</strong>!
+                                                You&apos;re in the official <strong>Lucky Draw Wheel</strong>! Good luck!
                                             </p>
                                         </div>
                                     </>
@@ -418,11 +363,11 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
                                         </div>
                                         <div>
                                             <span className="inline-block bg-amber-100 text-amber-900 text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-full mb-2">
-                                                Pending Approval
+                                                Entry Received
                                             </span>
                                             <h2 className="text-xl font-black text-gray-900">{result.enteredName}</h2>
                                             <p className="text-sm text-gray-600 mt-1.5">
-                                                Your name was not directly matched on the pre-registered guest list and is awaiting <strong>Organiser Approval</strong> before entering the wheel.
+                                                Thank you! Your entry has been received for confirmation.
                                             </p>
                                         </div>
                                     </>
@@ -430,16 +375,16 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
 
                                 {result.outcome === 'duplicate_pending' && (
                                     <>
-                                        <div className="w-14 h-14 mx-auto rounded-full bg-rose-100 text-rose-600 flex items-center justify-center text-2xl shadow-inner">
-                                            <i className="fa-solid fa-triangle-exclamation" />
+                                        <div className="w-14 h-14 mx-auto rounded-full bg-amber-100 text-amber-600 flex items-center justify-center text-2xl shadow-inner">
+                                            <i className="fa-solid fa-circle-exclamation" />
                                         </div>
                                         <div>
-                                            <span className="inline-block bg-rose-100 text-rose-900 text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-full mb-2">
-                                                Duplicate Name — Sent to Filter
+                                            <span className="inline-block bg-amber-100 text-amber-900 text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-full mb-2">
+                                                Pending Confirmation
                                             </span>
                                             <h2 className="text-xl font-black text-gray-900">{result.enteredName}</h2>
                                             <p className="text-sm text-gray-600 mt-1.5">
-                                                A guest with this exact name is already registered. Your entry has been held for <strong>Organiser Verification</strong>.
+                                                A similar name was already submitted and is awaiting organiser confirmation.
                                             </p>
                                         </div>
                                     </>
@@ -452,15 +397,15 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
                                         </div>
                                         <div>
                                             <span className="inline-block bg-sky-100 text-sky-900 text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-full mb-2">
-                                                Already Registered On This Device
+                                                Already Checked In
                                             </span>
                                             <h2 className="text-xl font-black text-gray-900">
                                                 {result.matchedMasterName || result.enteredName}
                                             </h2>
                                             <p className="text-sm text-gray-600 mt-1.5">
                                                 {result.existingStatus === 'pending'
-                                                    ? 'Your submission is currently in the organiser review queue.'
-                                                    : 'Your name is already on the official Lucky Draw Wheel. Good luck!'}
+                                                    ? 'Your check-in entry is currently pending confirmation.'
+                                                    : 'Your name is already on the Lucky Draw Wheel. Good luck!'}
                                             </p>
                                         </div>
                                     </>
@@ -472,11 +417,11 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
                                         onClick={() => setResult(null)}
                                         className="w-full bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-black py-3 rounded-xl transition"
                                     >
-                                        Register Another Guest
+                                        Check In Another Guest
                                     </button>
                                 ) : (
                                     <div className="bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-[11px] font-semibold text-gray-500 flex items-center justify-center gap-2">
-                                        <i className={`fa-solid fa-shield-halved ${isPortraitPoster ? 'text-teal-700' : 'text-emerald-700'}`} />
+                                        <i className="fa-solid fa-shield-halved text-teal-700" />
                                         One submission per device. Watch the main screen for the draw!
                                     </div>
                                 )}

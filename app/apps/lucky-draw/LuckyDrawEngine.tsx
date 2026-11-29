@@ -931,11 +931,10 @@ export default function LuckyDrawEngine({
                     className="flex items-center gap-2 text-amber-50 bg-emerald-950/85 border border-amber-300/45 px-3.5 py-2 rounded-full backdrop-blur-md shadow-lg text-xs font-bold hover:bg-emerald-900 transition"
                 >
                     <span
-                        className={`w-2.5 h-2.5 rounded-full inline-block ${
-                            dbStatus === 'online'
-                                ? 'bg-emerald-400 animate-pulse shadow-[0_0_8px_#34d399]'
-                                : 'bg-rose-400'
-                        }`}
+                        className={`w-2.5 h-2.5 rounded-full inline-block ${dbStatus === 'online'
+                            ? 'bg-emerald-400 animate-pulse shadow-[0_0_8px_#34d399]'
+                            : 'bg-rose-400'
+                            }`}
                     />
                     <span className="text-amber-300 font-black">{wheelEntries.length}</span>
                     <span>In Wheel</span>
@@ -1037,46 +1036,42 @@ export default function LuckyDrawEngine({
                 <div className="flex-1 w-full flex items-center justify-center relative px-4">
                     {/* LEFT SIDEBAR: Wheel Pool / Pending Approval Filter / Master List */}
                     <aside
-                        className={`${
-                            mobileDrawer === 'left'
-                                ? 'flex fixed left-4 right-4 top-20 bottom-5 z-50 lg:right-auto lg:w-72'
-                                : 'hidden lg:flex lg:fixed lg:left-5 lg:top-20 lg:bottom-5 lg:w-72'
-                        } flex-col bg-white/92 backdrop-blur-md border border-amber-300/70 shadow-2xl rounded-2xl p-3 pointer-events-auto`}
+                        className={`${mobileDrawer === 'left'
+                            ? 'flex fixed left-4 right-4 top-20 bottom-5 z-50 lg:right-auto lg:w-72'
+                            : 'hidden lg:flex lg:fixed lg:left-5 lg:top-20 lg:bottom-5 lg:w-72'
+                            } flex-col bg-white/92 backdrop-blur-md border border-amber-300/70 shadow-2xl rounded-2xl p-3 pointer-events-auto`}
                     >
                         {/* 3-Tab Switcher */}
                         <div className="grid grid-cols-3 gap-1 bg-emerald-950/8 p-1 rounded-xl mb-2.5">
                             <button
                                 type="button"
                                 onClick={() => setLeftTab('wheel')}
-                                className={`py-1.5 rounded-lg text-[11px] font-black transition ${
-                                    leftTab === 'wheel'
-                                        ? 'bg-emerald-900 text-amber-200 shadow-xs'
-                                        : 'text-emerald-950/70 hover:text-emerald-950'
-                                }`}
+                                className={`py-1.5 rounded-lg text-[11px] font-black transition ${leftTab === 'wheel'
+                                    ? 'bg-emerald-900 text-amber-200 shadow-xs'
+                                    : 'text-emerald-950/70 hover:text-emerald-950'
+                                    }`}
                             >
                                 Wheel ({wheelEntries.length})
                             </button>
                             <button
                                 type="button"
                                 onClick={() => setLeftTab('pending')}
-                                className={`py-1.5 rounded-lg text-[11px] font-black transition relative ${
-                                    leftTab === 'pending'
-                                        ? 'bg-amber-500 text-emerald-950 shadow-xs'
-                                        : filterBadgeCount > 0
-                                          ? 'text-amber-700 bg-amber-100 hover:bg-amber-200'
-                                          : 'text-emerald-950/70 hover:text-emerald-950'
-                                }`}
+                                className={`py-1.5 rounded-lg text-[11px] font-black transition relative ${leftTab === 'pending'
+                                    ? 'bg-amber-500 text-emerald-950 shadow-xs'
+                                    : filterBadgeCount > 0
+                                        ? 'text-amber-700 bg-amber-100 hover:bg-amber-200'
+                                        : 'text-emerald-950/70 hover:text-emerald-950'
+                                    }`}
                             >
                                 Filter ({filterBadgeCount})
                             </button>
                             <button
                                 type="button"
                                 onClick={() => setLeftTab('master')}
-                                className={`py-1.5 rounded-lg text-[11px] font-black transition ${
-                                    leftTab === 'master'
-                                        ? 'bg-emerald-900 text-amber-200 shadow-xs'
-                                        : 'text-emerald-950/70 hover:text-emerald-950'
-                                }`}
+                                className={`py-1.5 rounded-lg text-[11px] font-black transition ${leftTab === 'master'
+                                    ? 'bg-emerald-900 text-amber-200 shadow-xs'
+                                    : 'text-emerald-950/70 hover:text-emerald-950'
+                                    }`}
                             >
                                 Master ({masterList.length})
                             </button>
@@ -1247,11 +1242,10 @@ export default function LuckyDrawEngine({
                                             return (
                                                 <div
                                                     key={p.id}
-                                                    className={`p-2 rounded-xl border space-y-1.5 shadow-xs ${
-                                                        isDup
-                                                            ? 'bg-rose-50/85 border-rose-300'
-                                                            : 'bg-amber-50/70 border-amber-300/70'
-                                                    }`}
+                                                    className={`p-2 rounded-xl border space-y-1.5 shadow-xs ${isDup
+                                                        ? 'bg-rose-50/85 border-rose-300'
+                                                        : 'bg-amber-50/70 border-amber-300/70'
+                                                        }`}
                                                 >
                                                     <div className="flex items-start justify-between gap-2">
                                                         <div className="min-w-0">
@@ -1416,9 +1410,8 @@ export default function LuckyDrawEngine({
                         <div className="w-[min(62vh,545px)] h-[min(62vh,545px)] relative flex items-center justify-center">
                             {/* Animated Top Pointer Arrow */}
                             <div
-                                className={`absolute top-0 left-1/2 -translate-x-1/2 -translate-y-4 z-30 drop-shadow-[0_6px_12px_rgba(0,0,0,0.45)] pointer-events-none flex flex-col items-center transition-transform duration-75 ${
-                                    pointerBounce ? '-rotate-12 scale-105' : 'rotate-0'
-                                }`}
+                                className={`absolute top-0 left-1/2 -translate-x-1/2 -translate-y-4 z-30 drop-shadow-[0_6px_12px_rgba(0,0,0,0.45)] pointer-events-none flex flex-col items-center transition-transform duration-75 ${pointerBounce ? '-rotate-12 scale-105' : 'rotate-0'
+                                    }`}
                             >
                                 <div className="w-5 h-5 rounded-full bg-amber-300 border-2 border-emerald-950 -mb-2 shadow" />
                                 <div className="w-0 h-0 border-l-[17px] border-l-transparent border-r-[17px] border-r-transparent border-t-[40px] border-t-rose-700" />
@@ -1493,11 +1486,10 @@ export default function LuckyDrawEngine({
 
                     {/* RIGHT SIDEBAR: PER-SPIN NAMED ROUNDS & WINNERS */}
                     <aside
-                        className={`${
-                            mobileDrawer === 'winners'
-                                ? 'flex fixed left-4 right-4 top-20 bottom-5 z-50 lg:left-auto lg:w-72'
-                                : 'hidden lg:flex lg:fixed lg:right-5 lg:top-20 lg:bottom-5 lg:w-72'
-                        } flex-col bg-white/92 backdrop-blur-md border border-amber-300/70 shadow-2xl rounded-2xl p-3 pointer-events-auto`}
+                        className={`${mobileDrawer === 'winners'
+                            ? 'flex fixed left-4 right-4 top-20 bottom-5 z-50 lg:left-auto lg:w-72'
+                            : 'hidden lg:flex lg:fixed lg:right-5 lg:top-20 lg:bottom-5 lg:w-72'
+                            } flex-col bg-white/92 backdrop-blur-md border border-amber-300/70 shadow-2xl rounded-2xl p-3 pointer-events-auto`}
                     >
                         <div className="flex justify-between items-center pb-2 mb-2 border-b border-amber-200/80">
                             <h3 className="font-black text-emerald-950 text-xs uppercase tracking-wider flex items-center gap-1.5">
@@ -1572,14 +1564,12 @@ export default function LuckyDrawEngine({
             {/* FULL-STAGE ANIMATED WINNER REVEAL PAGE (NO TICKET CODE!) */}
             <div
                 aria-hidden={!bigWinnerModalOpen}
-                className={`fixed inset-0 z-[100] flex items-center justify-center bg-black/82 backdrop-blur-md transition-all duration-500 ${
-                    bigWinnerModalOpen ? 'visible opacity-100 pointer-events-auto' : 'invisible opacity-0 pointer-events-none'
-                }`}
+                className={`fixed inset-0 z-[100] flex items-center justify-center bg-black/82 backdrop-blur-md transition-all duration-500 ${bigWinnerModalOpen ? 'visible opacity-100 pointer-events-auto' : 'invisible opacity-0 pointer-events-none'
+                    }`}
             >
                 <div
-                    className={`w-[92%] max-w-4xl max-h-[88vh] rounded-3xl border-4 border-amber-300 flex flex-col relative overflow-hidden transition-all duration-700 ${
-                        bigWinnerModalOpen ? 'scale-100 translate-y-0 opacity-100' : 'scale-75 translate-y-8 opacity-0'
-                    } bg-gradient-to-br from-emerald-950 via-emerald-900 to-teal-950 shadow-[0_30px_100px_rgba(245,158,11,0.35)]`}
+                    className={`w-[92%] max-w-4xl max-h-[88vh] rounded-3xl border-4 border-amber-300 flex flex-col relative overflow-hidden transition-all duration-700 ${bigWinnerModalOpen ? 'scale-100 translate-y-0 opacity-100' : 'scale-75 translate-y-8 opacity-0'
+                        } bg-gradient-to-br from-emerald-950 via-emerald-900 to-teal-950 shadow-[0_30px_100px_rgba(245,158,11,0.35)]`}
                 >
                     <div
                         className="absolute -inset-24 opacity-20 pointer-events-none animate-[spin_28s_linear_infinite]"
@@ -1634,9 +1624,8 @@ export default function LuckyDrawEngine({
 
             {/* SETTINGS DRAWER (CHECKBOX RULES + BACKGROUND UPLOAD + TITLE) */}
             <div
-                className={`fixed inset-y-0 right-0 w-80 sm:w-96 bg-white shadow-2xl z-[80] flex flex-col text-gray-800 font-sans border-l border-gray-200 transition-transform duration-300 ${
-                    settingsOpen ? 'translate-x-0' : 'translate-x-full'
-                }`}
+                className={`fixed inset-y-0 right-0 w-80 sm:w-96 bg-white shadow-2xl z-[80] flex flex-col text-gray-800 font-sans border-l border-gray-200 transition-transform duration-300 ${settingsOpen ? 'translate-x-0' : 'translate-x-full'
+                    }`}
             >
                 <div className="p-5 bg-emerald-950 text-amber-50 flex justify-between items-center shadow-md">
                     <h2 className="font-bold text-lg flex items-center gap-2">
@@ -1787,55 +1776,50 @@ export default function LuckyDrawEngine({
                             <button
                                 type="button"
                                 onClick={() => patchConfig({ bg_image: SKA_POSTER_BG })}
-                                className={`col-span-2 text-[11px] font-bold py-1.5 px-2 rounded-lg border transition ${
-                                    config.bg_image === SKA_POSTER_BG
-                                        ? 'bg-emerald-900 text-amber-200 border-emerald-900'
-                                        : 'bg-white text-gray-700 border-gray-200'
-                                }`}
+                                className={`col-span-2 text-[11px] font-bold py-1.5 px-2 rounded-lg border transition ${config.bg_image === SKA_POSTER_BG
+                                    ? 'bg-emerald-900 text-amber-200 border-emerald-900'
+                                    : 'bg-white text-gray-700 border-gray-200'
+                                    }`}
                             >
-                                SKA Fun Fitness Poster
+                                SKA Fun Fitness
                             </button>
                             <button
                                 type="button"
                                 onClick={() => patchConfig({ bg_image: EMERALD_VELVET_BG })}
-                                className={`text-[11px] font-bold py-1.5 px-2 rounded-lg border transition ${
-                                    config.bg_image === EMERALD_VELVET_BG
-                                        ? 'bg-emerald-900 text-amber-200 border-emerald-900'
-                                        : 'bg-white text-gray-700 border-gray-200'
-                                }`}
+                                className={`text-[11px] font-bold py-1.5 px-2 rounded-lg border transition ${config.bg_image === EMERALD_VELVET_BG
+                                    ? 'bg-emerald-900 text-amber-200 border-emerald-900'
+                                    : 'bg-white text-gray-700 border-gray-200'
+                                    }`}
                             >
                                 Royal Emerald
                             </button>
                             <button
                                 type="button"
                                 onClick={() => patchConfig({ bg_image: MIDNIGHT_GOLD_BG })}
-                                className={`text-[11px] font-bold py-1.5 px-2 rounded-lg border transition ${
-                                    config.bg_image === MIDNIGHT_GOLD_BG
-                                        ? 'bg-emerald-900 text-amber-200 border-emerald-900'
-                                        : 'bg-white text-gray-700 border-gray-200'
-                                }`}
+                                className={`text-[11px] font-bold py-1.5 px-2 rounded-lg border transition ${config.bg_image === MIDNIGHT_GOLD_BG
+                                    ? 'bg-emerald-900 text-amber-200 border-emerald-900'
+                                    : 'bg-white text-gray-700 border-gray-200'
+                                    }`}
                             >
                                 Midnight Gold
                             </button>
                             <button
                                 type="button"
                                 onClick={() => patchConfig({ bg_image: SECRET_GARDEN_BG })}
-                                className={`text-[11px] font-bold py-1.5 px-2 rounded-lg border transition ${
-                                    config.bg_image === SECRET_GARDEN_BG
-                                        ? 'bg-emerald-900 text-amber-200 border-emerald-900'
-                                        : 'bg-white text-gray-700 border-gray-200'
-                                }`}
+                                className={`text-[11px] font-bold py-1.5 px-2 rounded-lg border transition ${config.bg_image === SECRET_GARDEN_BG
+                                    ? 'bg-emerald-900 text-amber-200 border-emerald-900'
+                                    : 'bg-white text-gray-700 border-gray-200'
+                                    }`}
                             >
                                 Secret Garden
                             </button>
                             <button
                                 type="button"
                                 onClick={() => patchConfig({ bg_image: CLASSIC_GRADIENT_BG })}
-                                className={`text-[11px] font-bold py-1.5 px-2 rounded-lg border transition ${
-                                    config.bg_image === CLASSIC_GRADIENT_BG
-                                        ? 'bg-emerald-900 text-amber-200 border-emerald-900'
-                                        : 'bg-white text-gray-700 border-gray-200'
-                                }`}
+                                className={`text-[11px] font-bold py-1.5 px-2 rounded-lg border transition ${config.bg_image === CLASSIC_GRADIENT_BG
+                                    ? 'bg-emerald-900 text-amber-200 border-emerald-900'
+                                    : 'bg-white text-gray-700 border-gray-200'
+                                    }`}
                             >
                                 Classic Gradient
                             </button>
