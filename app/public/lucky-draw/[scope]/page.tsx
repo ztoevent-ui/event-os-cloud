@@ -222,7 +222,7 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
                     : {
                           background: isPortraitPoster
                               ? '#052e2b'
-                              : 'linear-gradient(180deg, #dff4ff 0%, #b7e6fa 26%, #2f8a47 46%, #186336 74%, #0b3c25 100%)',
+                              : 'linear-gradient(180deg, #dff4ff 0px, #bfeafa 120px, #23783d 205px, #175d32 62%, #0a3a24 100%)',
                       }
             }
         >
@@ -235,7 +235,7 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
                         aria-hidden="true"
                         className="w-full h-full object-cover object-center"
                     />
-                    <div className="absolute inset-0 bg-slate-950/18" />
+                    <div className="absolute inset-0 bg-slate-950/15" />
                 </div>
             )}
 
@@ -259,10 +259,10 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
                             className="w-full h-auto block select-none"
                         />
                         <div
-                            className="h-10 -mt-10 relative z-10 pointer-events-none"
+                            className="h-12 -mt-12 relative z-10 pointer-events-none"
                             style={{
                                 background:
-                                    'linear-gradient(to bottom, rgba(47, 138, 71, 0) 0%, rgba(42, 132, 68, 0.92) 78%, #288043 100%)',
+                                    'linear-gradient(to bottom, rgba(35, 120, 61, 0) 0%, rgba(35, 120, 61, 0.85) 75%, #23783d 100%)',
                             }}
                         />
                     </div>
@@ -272,7 +272,9 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
             {/* Check-In Form / Status Card */}
             <div
                 className={`relative z-10 w-full flex flex-col items-center px-4 pb-8 ${
-                    hasCustomBgUrl && !isPortraitPoster ? 'pt-3 md:py-6' : 'pt-8 md:py-6 my-auto'
+                    hasCustomBgUrl && !isPortraitPoster
+                        ? 'flex-1 justify-center pt-2 md:flex-none md:pt-32 md:pb-6'
+                        : 'pt-8 md:py-6 my-auto'
                 }`}
             >
                 <div className="w-full max-w-[380px] sm:max-w-md rounded-3xl overflow-hidden bg-white/95 backdrop-blur-md shadow-[0_24px_65px_rgba(6,38,48,0.38)] border-2 border-white/95">
