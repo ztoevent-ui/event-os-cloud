@@ -112,6 +112,10 @@ export default function LuckyDrawEngine({
     const spinRafRef = useRef<number | null>(null);
     const postStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const rotationRef = useRef<number>(0);
+    const isEditingTitleRef = useRef(false);
+    const pendingLocalSaveAtRef = useRef<number>(0);
+    const debouncedSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const debouncedPatchRef = useRef<Partial<LuckyDrawConfig>>({});
 
     const isMutedRef = useRef(isMuted);
     useEffect(() => {
@@ -167,7 +171,19 @@ export default function LuckyDrawEngine({
         async (preserveRoundInput = true) => {
             try {
                 const bundle = await fetchLuckyDrawBundle(scope, projectName);
-                setConfig(bundle.config);
+                setConfig((prev) => {
+                    const editingActive =
+                        isEditingTitleRef.current || Date.now() - pendingLocalSaveAtRef.current < 1800;
+                    if (!editingActive) return bundle.config;
+                    return {
+                        ...bundle.config,
+                        title: prev.title,
+                        title_size: prev.title_size,
+                        title_pos: prev.title_pos,
+                        title_color: prev.title_color,
+                        mask_opacity: prev.mask_opacity,
+                    };
+                });
                 setEntries(bundle.entries);
                 setRounds(bundle.rounds);
                 setDbStatus('online');
@@ -212,6 +228,7 @@ export default function LuckyDrawEngine({
             supabase.removeChannel(channel);
             if (spinRafRef.current !== null) cancelAnimationFrame(spinRafRef.current);
             if (postStopTimerRef.current) clearTimeout(postStopTimerRef.current);
+            if (debouncedSaveTimerRef.current) clearTimeout(debouncedSaveTimerRef.current);
         };
     }, [scope, refreshData]);
 
@@ -234,15 +251,33 @@ export default function LuckyDrawEngine({
         }
     };
 
-    // Update Config cleanly in both UI & Supabase (instant sync for mobile QR phones!)
+    // Immediate config sync (checkboxes, buttons, uploads) — never clobbers an active title input
     const patchConfig = async (patch: Partial<LuckyDrawConfig>) => {
+        pendingLocalSaveAtRef.current = Date.now();
         setConfig((prev) => ({ ...prev, ...patch }));
         try {
-            const saved = await upsertLuckyDrawConfig(scope, patch, projectName);
-            setConfig(saved);
+            await upsertLuckyDrawConfig(scope, patch, projectName);
         } catch (err: any) {
             Swal.fire('Save Error', err?.message || 'Could not update Lucky Draw settings.', 'error');
         }
+    };
+
+    // Debounced config sync (title typing & sliders) so fast keystrokes / IME never jitter or overwrite
+    const patchConfigDebounced = (patch: Partial<LuckyDrawConfig>) => {
+        pendingLocalSaveAtRef.current = Date.now();
+        setConfig((prev) => ({ ...prev, ...patch }));
+        debouncedPatchRef.current = { ...debouncedPatchRef.current, ...patch };
+        if (debouncedSaveTimerRef.current) clearTimeout(debouncedSaveTimerRef.current);
+        debouncedSaveTimerRef.current = setTimeout(async () => {
+            const payload = debouncedPatchRef.current;
+            debouncedPatchRef.current = {};
+            try {
+                pendingLocalSaveAtRef.current = Date.now();
+                await upsertLuckyDrawConfig(scope, payload, projectName);
+            } catch (err: any) {
+                Swal.fire('Save Error', err?.message || 'Could not save Lucky Draw settings.', 'error');
+            }
+        }, 450);
     };
 
     // Synthesized Web Audio peg ticks + celebration chimes
@@ -921,7 +956,7 @@ export default function LuckyDrawEngine({
 
     return (
         <div
-            className="fixed inset-0 z-20 w-screen h-screen overflow-hidden font-sans transition-all duration-500 ease-in-out select-none"
+            className="fixed inset-0 z-20 w-screen h-screen overflow-hidden font-sans transition-all duration-500 ease-in-out"
             style={{
                 background: config.bg_image?.startsWith('url(') ? undefined : config.bg_image || EMERALD_VELVET_BG,
                 backgroundImage: config.bg_image?.startsWith('url(') ? config.bg_image : undefined,
@@ -1798,7 +1833,7 @@ export default function LuckyDrawEngine({
                                 min="0"
                                 max="80"
                                 value={config.mask_opacity ?? 0}
-                                onChange={(e) => patchConfig({ mask_opacity: Number(e.target.value) })}
+                                onChange={(e) => patchConfigDebounced({ mask_opacity: Number(e.target.value) })}
                                 className="w-full"
                             />
                         </div>
@@ -1812,9 +1847,21 @@ export default function LuckyDrawEngine({
                         <input
                             type="text"
                             value={config.title}
-                            onChange={(e) => patchConfig({ title: e.target.value })}
+                            onFocus={() => {
+                                isEditingTitleRef.current = true;
+                            }}
+                            onChange={(e) => patchConfigDebounced({ title: e.target.value })}
+                            onBlur={(e) => {
+                                isEditingTitleRef.current = false;
+                                if (debouncedSaveTimerRef.current) {
+                                    clearTimeout(debouncedSaveTimerRef.current);
+                                    debouncedSaveTimerRef.current = null;
+                                }
+                                debouncedPatchRef.current = {};
+                                patchConfig({ title: e.target.value });
+                            }}
                             placeholder="Event Lucky Draw Title"
-                            className="w-full text-xs font-bold border border-slate-200 rounded-lg px-3 py-2 bg-white outline-none"
+                            className="w-full text-xs font-bold border border-slate-200 rounded-lg px-3 py-2 bg-white outline-none focus:ring-2 focus:ring-emerald-600 select-text"
                         />
                         <div className="grid grid-cols-2 gap-2">
                             <div>
@@ -1827,7 +1874,7 @@ export default function LuckyDrawEngine({
                                     min="18"
                                     max="72"
                                     value={config.title_size}
-                                    onChange={(e) => patchConfig({ title_size: Number(e.target.value) })}
+                                    onChange={(e) => patchConfigDebounced({ title_size: Number(e.target.value) })}
                                     className="w-full"
                                 />
                             </div>
@@ -1841,7 +1888,7 @@ export default function LuckyDrawEngine({
                                     min="6"
                                     max="140"
                                     value={config.title_pos}
-                                    onChange={(e) => patchConfig({ title_pos: Number(e.target.value) })}
+                                    onChange={(e) => patchConfigDebounced({ title_pos: Number(e.target.value) })}
                                     className="w-full"
                                 />
                             </div>
