@@ -1,0 +1,2032 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
+import confetti from 'canvas-confetti';
+import Swal from 'sweetalert2';
+import Link from 'next/link';
+import { QRCodeCanvas } from 'qrcode.react';
+import { supabase } from '@/lib/supabaseClient';
+import {
+    CLASSIC_GRADIENT_BG,
+    EMERALD_VELVET_BG,
+    LuckyDrawConfig,
+    LuckyDrawEntry,
+    LuckyDrawRound,
+    LuckyDrawScope,
+    MIDNIGHT_GOLD_BG,
+    SECRET_GARDEN_BG,
+    addLuckyDrawEntry,
+    clearLuckyDrawEntries,
+    defaultLuckyDrawConfig,
+    deleteLuckyDrawEntry,
+    fetchLuckyDrawBundle,
+    importMasterNamesToWheel,
+    normalizeGuestName,
+    parseMasterRosterText,
+    recordSpinRoundAndMarkWinners,
+    resetAllRoundsAndWinners,
+    undoWholeRound,
+    undoWinnerInRound,
+    updateLuckyDrawEntry,
+    uploadLuckyDrawBackground,
+    upsertLuckyDrawConfig,
+} from '@/lib/luckyDraw';
+
+const WHEEL_COLORS = [
+    '#1f4e3d', // Deep Emerald
+    '#b8862d', // Antique Gold
+    '#a94c5c', // English Rose
+    '#356859', // Royal Sage
+    '#6e4560', // Plum Blossom
+    '#8c6d3f', // Warm Bronze
+    '#255d63', // Peacock Teal
+    '#8b5446', // Terracotta Mauve
+];
+
+function normDeg(deg: number): number {
+    return ((deg % 360) + 360) % 360;
+}
+
+type LuckyDrawEngineProps = {
+    scope: LuckyDrawScope;
+    projectName?: string;
+    projectVenue?: string | null;
+    backHref: string;
+};
+
+export default function LuckyDrawEngine({
+    scope,
+    projectName,
+    projectVenue,
+    backHref,
+}: LuckyDrawEngineProps) {
+    const [dbStatus, setDbStatus] = useState<'online' | 'offline'>('offline');
+    const [loading, setLoading] = useState(true);
+    const [config, setConfig] = useState<LuckyDrawConfig>(() => defaultLuckyDrawConfig(scope, projectName));
+    const [entries, setEntries] = useState<LuckyDrawEntry[]>([]);
+    const [rounds, setRounds] = useState<LuckyDrawRound[]>([]);
+
+    // Left Sidebar Tabs: Wheel | Pending Filter | Master List
+    const [leftTab, setLeftTab] = useState<'wheel' | 'pending' | 'master'>('wheel');
+    const [searchQuery, setSearchQuery] = useState('');
+    const [quickAddName, setQuickAddName] = useState('');
+    const [addingGuest, setAddingGuest] = useState(false);
+    const [busyRowId, setBusyRowId] = useState<string | null>(null);
+    const [newMasterSingle, setNewMasterSingle] = useState('');
+
+    // Master List Bulk Import Modal
+    const [importModalOpen, setImportModalOpen] = useState(false);
+    const [importText, setImportText] = useState('');
+    const [importingMaster, setImportingMaster] = useState(false);
+
+    // QR Code Poster Modal
+    const [qrModalOpen, setQrModalOpen] = useState(false);
+    const [copiedQrLink, setCopiedQrLink] = useState(false);
+    const [originUrl, setOriginUrl] = useState('https://ztoevent.com');
+
+    // Stage Spin & Round Naming State
+    const [roundNameInput, setRoundNameInput] = useState('Draw #1');
+    const [roundNameTouched, setRoundNameTouched] = useState(false);
+    const [isSpinning, setIsSpinning] = useState(false);
+    const [pointerBounce, setPointerBounce] = useState(false);
+    const [highlightedSliceIdx, setHighlightedSliceIdx] = useState<number | null>(null);
+    const [settingsOpen, setSettingsOpen] = useState(false);
+    const [mobileDrawer, setMobileDrawer] = useState<'none' | 'left' | 'winners'>('none');
+    const [isFullscreen, setIsFullscreen] = useState(false);
+    const [isMuted, setIsMuted] = useState(false);
+
+    // Winner Celebration Overlay State
+    const [bigWinnerModalOpen, setBigWinnerModalOpen] = useState(false);
+    const [bigWinnerNames, setBigWinnerNames] = useState<string[]>([]);
+    const [bigWinnerRoundName, setBigWinnerRoundName] = useState('');
+
+    // Settings input states
+    const [customBgInput, setCustomBgInput] = useState('');
+    const [uploadingBg, setUploadingBg] = useState(false);
+
+    const wheelCanvasRef = useRef<HTMLCanvasElement>(null);
+    const wheelContainerRef = useRef<HTMLDivElement>(null);
+    const winSoundRef = useRef<HTMLAudioElement>(null);
+    const audioCtxRef = useRef<AudioContext | null>(null);
+    const spinRafRef = useRef<number | null>(null);
+    const postStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const rotationRef = useRef<number>(0);
+
+    const isMutedRef = useRef(isMuted);
+    useEffect(() => {
+        isMutedRef.current = isMuted;
+    }, [isMuted]);
+
+    useEffect(() => {
+        if (typeof window !== 'undefined' && window.location?.origin) {
+            setOriginUrl(window.location.origin);
+        }
+    }, []);
+
+    // Derived Pools
+    const wheelEntries = useMemo(() => {
+        return entries.filter((e) => {
+            if (e.status !== 'approved') return false;
+            if (config.rule_remove_winner && e.won_prize) return false;
+            return true;
+        });
+    }, [entries, config.rule_remove_winner]);
+
+    const pendingEntries = useMemo(
+        () => entries.filter((e) => e.status === 'pending'),
+        [entries]
+    );
+
+    const masterList = useMemo(() => config.master_list || [], [config.master_list]);
+
+    const filteredWheelEntries = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q) return wheelEntries;
+        return wheelEntries.filter((e) => e.name.toLowerCase().includes(q));
+    }, [wheelEntries, searchQuery]);
+
+    const filteredPendingEntries = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q) return pendingEntries;
+        return pendingEntries.filter((e) => e.name.toLowerCase().includes(q));
+    }, [pendingEntries, searchQuery]);
+
+    const filteredMasterList = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q) return masterList;
+        return masterList.filter((name) => name.toLowerCase().includes(q));
+    }, [masterList, searchQuery]);
+
+    const nextDefaultRoundName = useCallback(
+        (existingRoundsCount: number) => `Draw #${existingRoundsCount + 1}`,
+        []
+    );
+
+    const refreshData = useCallback(
+        async (preserveRoundInput = true) => {
+            try {
+                const bundle = await fetchLuckyDrawBundle(scope, projectName);
+                setConfig(bundle.config);
+                setEntries(bundle.entries);
+                setRounds(bundle.rounds);
+                setDbStatus('online');
+                if (!preserveRoundInput && !roundNameTouched) {
+                    setRoundNameInput(nextDefaultRoundName(bundle.rounds.length));
+                }
+            } catch (e) {
+                console.error('Lucky draw load failed:', e);
+                setDbStatus('offline');
+            } finally {
+                setLoading(false);
+            }
+        },
+        [scope, projectName, nextDefaultRoundName, roundNameTouched]
+    );
+
+    useEffect(() => {
+        refreshData(false);
+
+        const channelName = `lucky-draw:${scope}`;
+        const filterClause = scope === 'home' ? undefined : `project_id=eq.${scope}`;
+
+        const channel = supabase
+            .channel(channelName)
+            .on(
+                'postgres_changes',
+                {
+                    event: '*',
+                    schema: 'public',
+                    table: 'tool_states',
+                    ...(filterClause ? { filter: filterClause } : {}),
+                },
+                () => {
+                    refreshData(true);
+                }
+            )
+            .subscribe((status) => {
+                if (status === 'SUBSCRIBED') setDbStatus('online');
+            });
+
+        return () => {
+            supabase.removeChannel(channel);
+            if (spinRafRef.current !== null) cancelAnimationFrame(spinRafRef.current);
+            if (postStopTimerRef.current) clearTimeout(postStopTimerRef.current);
+        };
+    }, [scope, refreshData]);
+
+    // Sync browser fullscreen state
+    useEffect(() => {
+        const handleFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+        document.addEventListener('fullscreenchange', handleFsChange);
+        return () => document.removeEventListener('fullscreenchange', handleFsChange);
+    }, []);
+
+    const toggleFullscreen = async () => {
+        try {
+            if (!document.fullscreenElement) {
+                await document.documentElement.requestFullscreen();
+            } else {
+                await document.exitFullscreen();
+            }
+        } catch {
+            setIsFullscreen((prev) => !prev);
+        }
+    };
+
+    // Update Config cleanly in both UI & Supabase (instant sync for mobile QR phones!)
+    const patchConfig = async (patch: Partial<LuckyDrawConfig>) => {
+        setConfig((prev) => ({ ...prev, ...patch }));
+        try {
+            const saved = await upsertLuckyDrawConfig(scope, patch, projectName);
+            setConfig(saved);
+        } catch (err: any) {
+            Swal.fire('Save Error', err?.message || 'Could not update Lucky Draw settings.', 'error');
+        }
+    };
+
+    // Synthesized Web Audio peg ticks + celebration chimes
+    const ensureAudioContext = () => {
+        if (typeof window === 'undefined') return null;
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        if (!AudioCtx) return null;
+        if (!audioCtxRef.current) {
+            audioCtxRef.current = new AudioCtx();
+        }
+        if (audioCtxRef.current.state === 'suspended') {
+            audioCtxRef.current.resume().catch(() => { });
+        }
+        return audioCtxRef.current;
+    };
+
+    const playPegTick = useCallback((slowFactor = 0.5) => {
+        if (isMutedRef.current) return;
+        const ctx = audioCtxRef.current;
+        if (!ctx || ctx.state !== 'running') return;
+        try {
+            const now = ctx.currentTime;
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(920 + slowFactor * 360, now);
+            osc.frequency.exponentialRampToValueAtTime(220, now + 0.028);
+
+            const vol = Math.min(0.32, 0.14 + slowFactor * 0.16);
+            gain.gain.setValueAtTime(vol, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.035);
+        } catch {
+            // ignore audio error
+        }
+    }, []);
+
+    const playLockChime = useCallback(() => {
+        if (isMutedRef.current) return;
+        const ctx = audioCtxRef.current;
+        if (!ctx || ctx.state !== 'running') return;
+        try {
+            const now = ctx.currentTime;
+            [523.25, 659.25, 783.99].forEach((freq, i) => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(freq, now + i * 0.06);
+                gain.gain.setValueAtTime(0.18, now + i * 0.06);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.06 + 0.35);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(now + i * 0.06);
+                osc.stop(now + i * 0.06 + 0.38);
+            });
+        } catch {
+            // ignore
+        }
+    }, []);
+
+    const playCelebrationFanfare = useCallback(() => {
+        if (isMutedRef.current) return;
+        if (winSoundRef.current) {
+            winSoundRef.current.currentTime = 0;
+            winSoundRef.current.play().catch(() => { });
+        }
+        const ctx = audioCtxRef.current;
+        if (!ctx || ctx.state !== 'running') return;
+        try {
+            const now = ctx.currentTime;
+            [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'triangle';
+                const t = now + idx * 0.09;
+                osc.frequency.setValueAtTime(freq, t);
+                gain.gain.setValueAtTime(0.2, t);
+                gain.gain.exponentialRampToValueAtTime(0.001, t + 0.65);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(t);
+                osc.stop(t + 0.7);
+            });
+        } catch {
+            // ignore
+        }
+    }, []);
+
+    // Custom high-DPI Canvas Wheel Renderer
+    const drawWheelCanvas = useCallback(
+        (rotDeg: number, sliceHighlight: number | null = highlightedSliceIdx) => {
+            const canvas = wheelCanvasRef.current;
+            const container = wheelContainerRef.current;
+            if (!canvas || !container) return;
+
+            const sizeCss = Math.max(260, Math.floor(container.clientWidth));
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            if (canvas.width !== sizeCss * dpr || canvas.height !== sizeCss * dpr) {
+                canvas.width = sizeCss * dpr;
+                canvas.height = sizeCss * dpr;
+                canvas.style.width = `${sizeCss}px`;
+                canvas.style.height = `${sizeCss}px`;
+            }
+
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return;
+            ctx.save();
+            ctx.scale(dpr, dpr);
+            ctx.clearRect(0, 0, sizeCss, sizeCss);
+
+            const cx = sizeCss / 2;
+            const cy = sizeCss / 2;
+            const outerR = sizeCss / 2 - 4;
+            const hubR = Math.max(24, sizeCss * 0.065);
+
+            const items =
+                wheelEntries.length > 0
+                    ? wheelEntries.map((p) => p.name)
+                    : ['SCAN QR', 'OR', 'ADD GUESTS', 'TO', 'START'];
+
+            const total = items.length;
+            const stepRad = (Math.PI * 2) / total;
+            const rotRad = (rotDeg * Math.PI) / 180;
+
+            const fontSize =
+                total > 80 ? 8 : total > 50 ? 10 : total > 35 ? 11.5 : total > 20 ? 13 : 15;
+
+            for (let i = 0; i < total; i++) {
+                const startA = rotRad + i * stepRad - Math.PI / 2;
+                const endA = startA + stepRad;
+                const midA = startA + stepRad / 2;
+                const isLit = sliceHighlight === i;
+
+                ctx.beginPath();
+                ctx.moveTo(cx, cy);
+                ctx.arc(cx, cy, outerR, startA, endA);
+                ctx.closePath();
+
+                ctx.fillStyle = isLit
+                    ? '#f59e0b'
+                    : WHEEL_COLORS[i % WHEEL_COLORS.length];
+                ctx.fill();
+
+                ctx.lineWidth = isLit ? 2.5 : 1.25;
+                ctx.strokeStyle = isLit ? '#ffffff' : 'rgba(255, 248, 232, 0.85)';
+                ctx.stroke();
+
+                const rawName = items[i];
+                const innerSafeR = total > 40 ? Math.max(hubR + 30, outerR * 0.36) : hubR + 18;
+                const maxLabelPx = Math.max(60, outerR - 14 - innerSafeR);
+
+                ctx.save();
+                ctx.translate(cx, cy);
+
+                const normMid = ((midA % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+                const onLeftHalf = normMid > Math.PI / 2 && normMid < (Math.PI * 3) / 2;
+
+                ctx.font = `700 ${fontSize}px Inter, system-ui, -apple-system, sans-serif`;
+                ctx.textBaseline = 'middle';
+
+                let label = rawName;
+                if (ctx.measureText(label).width > maxLabelPx) {
+                    while (label.length > 3 && ctx.measureText(label + '…').width > maxLabelPx) {
+                        label = label.slice(0, -1);
+                    }
+                    label = label.trimEnd() + '…';
+                }
+
+                if (onLeftHalf) {
+                    ctx.rotate(midA + Math.PI);
+                    ctx.textAlign = 'left';
+                    ctx.lineWidth = 2.5;
+                    ctx.strokeStyle = isLit ? 'rgba(120, 53, 15, 0.85)' : 'rgba(10, 20, 15, 0.72)';
+                    ctx.strokeText(label, -(outerR - 14), 0);
+                    ctx.fillStyle = isLit ? '#1c1917' : '#fffaf0';
+                    ctx.fillText(label, -(outerR - 14), 0);
+                } else {
+                    ctx.rotate(midA);
+                    ctx.textAlign = 'right';
+                    ctx.lineWidth = 2.5;
+                    ctx.strokeStyle = isLit ? 'rgba(120, 53, 15, 0.85)' : 'rgba(10, 20, 15, 0.72)';
+                    ctx.strokeText(label, outerR - 14, 0);
+                    ctx.fillStyle = isLit ? '#1c1917' : '#fffaf0';
+                    ctx.fillText(label, outerR - 14, 0);
+                }
+                ctx.restore();
+            }
+
+            // Circumference pegs
+            for (let i = 0; i < total; i++) {
+                const pegA = rotRad + i * stepRad - Math.PI / 2;
+                const px = cx + Math.cos(pegA) * (outerR - 4);
+                const py = cy + Math.sin(pegA) * (outerR - 4);
+                ctx.beginPath();
+                ctx.arc(px, py, Math.max(2, Math.min(3.5, 160 / total)), 0, Math.PI * 2);
+                ctx.fillStyle = '#fde68a';
+                ctx.fill();
+            }
+
+            ctx.restore();
+        },
+        [wheelEntries, highlightedSliceIdx]
+    );
+
+    useEffect(() => {
+        drawWheelCanvas(rotationRef.current, highlightedSliceIdx);
+        const onResize = () => drawWheelCanvas(rotationRef.current, highlightedSliceIdx);
+        window.addEventListener('resize', onResize);
+        return () => window.removeEventListener('resize', onResize);
+    }, [drawWheelCanvas, highlightedSliceIdx]);
+
+    const fireConfetti = () => {
+        const end = Date.now() + 3400;
+        const colors = ['#f59e0b', '#10b981', '#fbbf24', '#fda4af', '#fffbeb'];
+        const frame = () => {
+            confetti({ particleCount: 5, angle: 60, spread: 60, origin: { x: 0.1, y: 0.65 }, colors });
+            confetti({ particleCount: 5, angle: 120, spread: 60, origin: { x: 0.9, y: 0.65 }, colors });
+            confetti({ particleCount: 4, spread: 80, origin: { x: 0.5, y: 0.45 }, colors });
+            if (Date.now() < end) requestAnimationFrame(frame);
+        };
+        frame();
+    };
+
+    const startSpin = () => {
+        if (isSpinning) return;
+        if (wheelEntries.length === 0) {
+            Swal.fire('Wheel Empty', 'No eligible participants in the wheel yet. Add guests or approve QR check-ins.', 'info');
+            return;
+        }
+        const effectiveDrawCount = Math.max(1, config.draw_count || 1);
+        if (effectiveDrawCount > wheelEntries.length) {
+            Swal.fire('Not Enough Participants', `Only ${wheelEntries.length} participant(s) in wheel right now.`, 'warning');
+            return;
+        }
+
+        ensureAudioContext();
+        if (winSoundRef.current) {
+            winSoundRef.current.volume = 1;
+        }
+
+        if (spinRafRef.current !== null) {
+            cancelAnimationFrame(spinRafRef.current);
+            spinRafRef.current = null;
+        }
+        if (postStopTimerRef.current) {
+            clearTimeout(postStopTimerRef.current);
+            postStopTimerRef.current = null;
+        }
+
+        const nextRoundNum = rounds.length + 1;
+        const activeRoundTitle = roundNameInput.trim() || `Draw #${nextRoundNum}`;
+
+        setHighlightedSliceIdx(null);
+        setBigWinnerModalOpen(false);
+        setIsSpinning(true);
+
+        const poolSnapshot = [...wheelEntries];
+        const total = poolSnapshot.length;
+        const stepDeg = 360 / total;
+        const pickCount = Math.min(effectiveDrawCount, total);
+
+        const pickedIndices: number[] = [];
+        const usedIdx = new Set<number>();
+        while (pickedIndices.length < pickCount) {
+            const r = Math.floor(Math.random() * total);
+            if (!usedIdx.has(r)) {
+                usedIdx.add(r);
+                pickedIndices.push(r);
+            }
+        }
+
+        const primaryIndex = pickedIndices[0];
+        const pickedRows = pickedIndices.map((idx) => poolSnapshot[idx]);
+
+        const startRot = rotationRef.current;
+        const jitterInsideSlice = (Math.random() - 0.5) * stepDeg * 0.45;
+        const targetMod = normDeg(-(primaryIndex + 0.5) * stepDeg + jitterInsideSlice);
+        const currentMod = normDeg(startRot);
+        const forwardAlign = normDeg(targetMod - currentMod);
+        const duration = Math.max(1500, config.spin_duration_ms || 8000);
+        const extraSpins = duration >= 7000 ? 11 : duration >= 5000 ? 8 : 5;
+        const totalDelta = extraSpins * 360 + forwardAlign;
+        const finalRot = startRot + totalDelta;
+
+        const startTime = performance.now();
+        let lastSpokeStep = Math.floor(startRot / stepDeg);
+
+        const animateFrame = (now: number) => {
+            const elapsed = now - startTime;
+            const progress = Math.min(1, elapsed / duration);
+            const eased = 1 - Math.pow(1 - progress, 4.3);
+            const currentRot = startRot + totalDelta * eased;
+            rotationRef.current = currentRot;
+
+            const spokeStep = Math.floor(currentRot / stepDeg);
+            if (spokeStep !== lastSpokeStep) {
+                lastSpokeStep = spokeStep;
+                playPegTick(progress);
+                setPointerBounce(true);
+                setTimeout(() => setPointerBounce(false), 60);
+            }
+
+            drawWheelCanvas(currentRot, null);
+
+            if (progress < 1) {
+                spinRafRef.current = requestAnimationFrame(animateFrame);
+                return;
+            }
+
+            spinRafRef.current = null;
+            rotationRef.current = finalRot;
+            setHighlightedSliceIdx(primaryIndex);
+            drawWheelCanvas(finalRot, primaryIndex);
+            playLockChime();
+
+            // Trigger 0.5s reveal delay immediately after landing while committing round + winners in parallel!
+            postStopTimerRef.current = setTimeout(() => {
+                setBigWinnerRoundName(activeRoundTitle);
+                setBigWinnerNames(pickedRows.map((r) => r.name));
+                setBigWinnerModalOpen(true);
+                fireConfetti();
+                playCelebrationFanfare();
+                setIsSpinning(false);
+                if (config.rule_auto_round_names) {
+                    setRoundNameInput(`Draw #${nextRoundNum + 1}`);
+                    setRoundNameTouched(false);
+                }
+            }, Math.max(0, config.reveal_delay_ms ?? 500));
+
+            recordSpinRoundAndMarkWinners(scope, {
+                roundNumber: nextRoundNum,
+                roundName: activeRoundTitle,
+                drawCount: effectiveDrawCount,
+                removeAfterWin: config.rule_remove_winner,
+                pickedEntries: pickedRows,
+            })
+                .then(() => refreshData(true))
+                .catch((err) => {
+                    console.error('Commit round failed:', err);
+                    Swal.fire('Sync Warning', 'Winner drawn, but cloud save failed. Check connection.', 'warning');
+                });
+        };
+
+        spinRafRef.current = requestAnimationFrame(animateFrame);
+    };
+
+    // Wheel Participant Handlers (+ / -)
+    const handleQuickAddWheelGuest = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const trimmed = quickAddName.trim();
+        if (!trimmed || addingGuest) return;
+        setAddingGuest(true);
+        try {
+            await addLuckyDrawEntry(scope, trimmed, { status: 'approved', source: 'manual' });
+            setQuickAddName('');
+            await refreshData(true);
+        } catch (err: any) {
+            Swal.fire('Add Failed', err?.message || 'Could not add participant.', 'error');
+        } finally {
+            setAddingGuest(false);
+        }
+    };
+
+    const handleRemoveWheelGuest = async (entry: LuckyDrawEntry) => {
+        if (isSpinning || busyRowId) return;
+        setBusyRowId(entry.id);
+        try {
+            await deleteLuckyDrawEntry(entry.id);
+            setEntries((prev) => prev.filter((x) => x.id !== entry.id));
+        } catch (err: any) {
+            Swal.fire('Remove Failed', err?.message || 'Could not remove participant.', 'error');
+        } finally {
+            setBusyRowId(null);
+        }
+    };
+
+    // Pending Filter Approval Handlers
+    const handleApprovePending = async (entry: LuckyDrawEntry, alsoAddToMaster = false) => {
+        if (busyRowId) return;
+        setBusyRowId(entry.id);
+        try {
+            await updateLuckyDrawEntry(entry, {
+                status: 'approved',
+                matched_master_name: alsoAddToMaster ? entry.name : entry.matched_master_name,
+            });
+            if (alsoAddToMaster) {
+                const exists = masterList.some(
+                    (m) => normalizeGuestName(m) === entry.normalized_name
+                );
+                if (!exists) {
+                    await patchConfig({ master_list: [...masterList, entry.name] });
+                }
+            }
+            await refreshData(true);
+        } catch (err: any) {
+            Swal.fire('Approve Failed', err?.message || 'Could not approve guest.', 'error');
+        } finally {
+            setBusyRowId(null);
+        }
+    };
+
+    const handleRejectPending = async (entry: LuckyDrawEntry) => {
+        if (busyRowId) return;
+        setBusyRowId(entry.id);
+        try {
+            await deleteLuckyDrawEntry(entry.id);
+            setEntries((prev) => prev.filter((x) => x.id !== entry.id));
+        } catch (err: any) {
+            Swal.fire('Reject Failed', err?.message || 'Could not remove pending entry.', 'error');
+        } finally {
+            setBusyRowId(null);
+        }
+    };
+
+    const handleApproveAllPending = async () => {
+        if (pendingEntries.length === 0) return;
+        const res = await Swal.fire({
+            title: `Approve All ${pendingEntries.length} Pending Guests?`,
+            text: 'All pending QR guests will enter the active Lucky Draw Wheel immediately.',
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: 'Approve All',
+        });
+        if (!res.isConfirmed) return;
+
+        await Promise.all(
+            pendingEntries.map((entry) => updateLuckyDrawEntry(entry, { status: 'approved' }))
+        );
+        await refreshData(true);
+    };
+
+    // Master List Handlers
+    const handleImportMasterSubmit = async () => {
+        const parsed = parseMasterRosterText(importText);
+        if (parsed.length === 0) {
+            Swal.fire('No Names Found', 'Please paste at least one valid name.', 'info');
+            return;
+        }
+        setImportingMaster(true);
+        try {
+            const existingNorms = new Set(masterList.map((n) => normalizeGuestName(n)));
+            const merged = [...masterList];
+            let added = 0;
+            for (const name of parsed) {
+                const norm = normalizeGuestName(name);
+                if (!existingNorms.has(norm)) {
+                    existingNorms.add(norm);
+                    merged.push(name);
+                    added++;
+                }
+            }
+            await patchConfig({ master_list: merged });
+            setImportModalOpen(false);
+            setImportText('');
+            Swal.fire(
+                'Master List Updated',
+                `Added ${added} new name(s). Total Master List: ${merged.length}.`,
+                'success'
+            );
+        } finally {
+            setImportingMaster(false);
+        }
+    };
+
+    const handleAddSingleMaster = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const trimmed = newMasterSingle.replace(/\s+/g, ' ').trim();
+        if (!trimmed) return;
+        const norm = normalizeGuestName(trimmed);
+        if (masterList.some((m) => normalizeGuestName(m) === norm)) {
+            setNewMasterSingle('');
+            return;
+        }
+        await patchConfig({ master_list: [...masterList, trimmed] });
+        setNewMasterSingle('');
+    };
+
+    const handleRemoveMasterItem = async (nameToRemove: string) => {
+        const next = masterList.filter((m) => m !== nameToRemove);
+        await patchConfig({ master_list: next });
+    };
+
+    const handlePushMasterToWheel = async () => {
+        if (masterList.length === 0) {
+            Swal.fire('Master List Empty', 'Import or add names to the Master List first.', 'info');
+            return;
+        }
+        const res = await Swal.fire({
+            title: `Send ${masterList.length} Master List Name(s) to Wheel?`,
+            text: 'Non-duplicate names from Master List will be placed straight into the active spin wheel.',
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: 'Send to Wheel',
+        });
+        if (!res.isConfirmed) return;
+        const countAdded = await importMasterNamesToWheel(scope, masterList);
+        await refreshData(true);
+        setLeftTab('wheel');
+        Swal.fire('Added to Wheel', `Added ${countAdded} participant(s) onto the spinning wheel.`, 'success');
+    };
+
+    // Winners & Round History Handlers
+    const handleUndoSingleWinner = async (round: LuckyDrawRound, entryId: string, winnerName: string) => {
+        const res = await Swal.fire({
+            title: 'Return Guest to Pool?',
+            text: `Remove "${winnerName}" from "${round.round_name}"?`,
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: 'Return to Wheel',
+        });
+        if (!res.isConfirmed) return;
+        await undoWinnerInRound(scope, round, entryId, entries, rounds.filter((r) => r.id !== round.id));
+        await refreshData(true);
+    };
+
+    const handleUndoEntireRound = async (round: LuckyDrawRound) => {
+        const res = await Swal.fire({
+            title: `Undo "${round.round_name}"?`,
+            text: `Removes this spin record and returns its ${round.winners.length} winner(s) back to the wheel.`,
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: 'Undo Round',
+        });
+        if (!res.isConfirmed) return;
+        await undoWholeRound(round, entries, rounds);
+        await refreshData(true);
+    };
+
+    const handleResetAllRounds = async () => {
+        if (rounds.length === 0 && !entries.some((e) => e.won_prize)) {
+            Swal.fire('Already Clean', 'No recorded rounds or winners yet.', 'info');
+            return;
+        }
+        const res = await Swal.fire({
+            title: 'Reset All Winners & Rounds?',
+            text: 'Clears all draw rounds and returns every won guest back onto the wheel. Guest list is preserved.',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#d97706',
+            confirmButtonText: 'Reset All Rounds',
+        });
+        if (!res.isConfirmed) return;
+        await resetAllRoundsAndWinners(scope);
+        setHighlightedSliceIdx(null);
+        setRoundNameInput('Draw #1');
+        setRoundNameTouched(false);
+        await refreshData(true);
+        Swal.fire('Reset Complete', 'All guests are eligible on the wheel again.', 'success');
+    };
+
+    const handleDownloadWinners = () => {
+        if (rounds.length === 0) {
+            Swal.fire('No Draws Yet', 'Spin the wheel first before exporting winners.', 'info');
+            return;
+        }
+        const rows: Array<Record<string, string | number>> = [];
+        const sortedRounds = [...rounds].sort((a, b) => a.round_number - b.round_number);
+        for (const r of sortedRounds) {
+            for (const w of r.winners) {
+                rows.push({
+                    Round: r.round_number,
+                    DrawName: r.round_name,
+                    WinnerName: w.name,
+                    Rule: r.remove_after_win ? 'Remove Winner' : 'Keep in Pool',
+                    Time: new Date(r.created_at).toLocaleString(),
+                });
+            }
+        }
+        const ws = XLSX.utils.json_to_sheet(rows);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Draw Rounds');
+        const dateTag = new Date().toISOString().slice(0, 10);
+        const filePrefix = (config.title || 'lucky-draw').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        XLSX.writeFile(wb, `${filePrefix}-winners-${dateTag}.xlsx`);
+    };
+
+    // Background Upload Handler
+    const handleBgFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        e.target.value = '';
+        setUploadingBg(true);
+        try {
+            const bgCssUrl = await uploadLuckyDrawBackground(file, scope);
+            await patchConfig({ bg_image: bgCssUrl });
+        } catch (err: any) {
+            Swal.fire('Upload Failed', err?.message || 'Could not replace background image.', 'error');
+        } finally {
+            setUploadingBg(false);
+        }
+    };
+
+    // QR Code Poster Helpers
+    const qrCheckInUrl = `${originUrl}/public/lucky-draw/${scope}`;
+    const handleCopyQrUrl = () => {
+        navigator.clipboard.writeText(qrCheckInUrl);
+        setCopiedQrLink(true);
+        setTimeout(() => setCopiedQrLink(false), 1800);
+    };
+
+    const handleDownloadQrPng = () => {
+        const qrCanvas = document.getElementById('ld-qr-canvas') as HTMLCanvasElement | null;
+        if (!qrCanvas) return;
+
+        const out = document.createElement('canvas');
+        out.width = 900;
+        out.height = 1140;
+        const ctx = out.getContext('2d');
+        if (!ctx) return;
+
+        // Clean poster card
+        const grad = ctx.createLinearGradient(0, 0, 0, out.height);
+        grad.addColorStop(0, '#064e3b');
+        grad.addColorStop(1, '#022c22');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, out.width, out.height);
+
+        ctx.strokeStyle = '#fcd34d';
+        ctx.lineWidth = 8;
+        ctx.strokeRect(28, 28, out.width - 56, out.height - 56);
+
+        ctx.fillStyle = '#fde68a';
+        ctx.font = 'bold 26px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('SCAN TO JOIN LUCKY DRAW', out.width / 2, 110);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 44px Inter, sans-serif';
+        ctx.fillText(config.title || projectName || 'Lucky Draw', out.width / 2, 175, 780);
+
+        // White QR Backing
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(200, 240, 500, 500);
+        ctx.drawImage(qrCanvas, 230, 270, 440, 440);
+
+        ctx.fillStyle = '#d1fae5';
+        ctx.font = '600 24px Inter, sans-serif';
+        ctx.fillText(
+            config.rule_filter_master_list
+                ? 'Enter your Full Name as registered for instant check-in'
+                : 'Scan QR Code & Enter Full Name to enter the wheel',
+            out.width / 2,
+            825,
+            780
+        );
+
+        ctx.fillStyle = '#fcd34d';
+        ctx.font = 'bold 20px monospace';
+        ctx.fillText(qrCheckInUrl, out.width / 2, 900, 800);
+
+        const a = document.createElement('a');
+        a.download = `lucky-draw-qr-${scope}.png`;
+        a.href = out.toDataURL('image/png');
+        a.click();
+    };
+
+    const totalWinnersCount = useMemo(
+        () => rounds.reduce((sum, r) => sum + r.winners.length, 0),
+        [rounds]
+    );
+
+    const parsedImportCount = useMemo(() => parseMasterRosterText(importText).length, [importText]);
+
+    if (loading) {
+        return (
+            <div className="fixed inset-0 z-50 bg-emerald-950 flex flex-col items-center justify-center text-amber-200 gap-3">
+                <i className="fa-solid fa-circle-notch fa-spin text-3xl text-amber-400" />
+                <p className="text-sm font-bold tracking-widest uppercase">Loading Lucky Draw Studio...</p>
+            </div>
+        );
+    }
+
+    return (
+        <div
+            className="fixed inset-0 z-20 w-screen h-screen overflow-hidden font-sans transition-all duration-500 ease-in-out select-none"
+            style={{
+                background: config.bg_image?.startsWith('url(') ? undefined : config.bg_image || EMERALD_VELVET_BG,
+                backgroundImage: config.bg_image?.startsWith('url(') ? config.bg_image : undefined,
+                backgroundSize: 'cover',
+                backgroundPosition: 'center',
+            }}
+        >
+            {/* Optional Backdrop Overlay */}
+            <div
+                className="fixed inset-0 pointer-events-none z-0 transition-colors duration-300"
+                style={{
+                    backgroundColor:
+                        config.mask_color === 'white'
+                            ? `rgba(255, 255, 255, ${(config.mask_opacity || 0) / 100})`
+                            : `rgba(0, 0, 0, ${(config.mask_opacity || 0) / 100})`,
+                }}
+            />
+
+            {/* TOP-LEFT NAV + STATUS + QR CHECK-IN */}
+            <div className="fixed top-4 left-4 z-[60] flex flex-wrap items-center gap-2">
+                <Link
+                    href={backHref}
+                    title={scope === 'home' ? 'Back to Dashboard' : 'Back to Event'}
+                    className="bg-emerald-950/85 hover:bg-emerald-900 backdrop-blur-md border border-amber-300/45 text-amber-100 w-10 h-10 rounded-full flex items-center justify-center shadow-lg transition transform hover:scale-105"
+                >
+                    <i className="fa-solid fa-arrow-left" />
+                </Link>
+
+                <button
+                    type="button"
+                    onClick={() => {
+                        setLeftTab('wheel');
+                        setMobileDrawer(mobileDrawer === 'left' ? 'none' : 'left');
+                    }}
+                    className="flex items-center gap-2 text-amber-50 bg-emerald-950/85 border border-amber-300/45 px-3.5 py-2 rounded-full backdrop-blur-md shadow-lg text-xs font-bold hover:bg-emerald-900 transition"
+                >
+                    <span
+                        className={`w-2.5 h-2.5 rounded-full inline-block ${
+                            dbStatus === 'online'
+                                ? 'bg-emerald-400 animate-pulse shadow-[0_0_8px_#34d399]'
+                                : 'bg-rose-400'
+                        }`}
+                    />
+                    <span className="text-amber-300 font-black">{wheelEntries.length}</span>
+                    <span>In Wheel</span>
+                </button>
+
+                {pendingEntries.length > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setLeftTab('pending');
+                            setMobileDrawer('left');
+                        }}
+                        className="flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-emerald-950 px-3.5 py-2 rounded-full shadow-lg text-xs font-black animate-pulse transition"
+                    >
+                        <i className="fa-solid fa-user-clock" />
+                        {pendingEntries.length} Pending Approve
+                    </button>
+                )}
+            </div>
+
+            {/* TOP-RIGHT CONTROLS */}
+            <div className="fixed top-4 right-4 z-[60] flex items-center gap-2">
+                <button
+                    type="button"
+                    onClick={() => setQrModalOpen(true)}
+                    className="flex items-center gap-1.5 bg-white/92 hover:bg-white text-emerald-950 border border-amber-300 px-3.5 py-2 rounded-full shadow-lg text-xs font-black transition"
+                >
+                    <i className="fa-solid fa-qrcode text-emerald-700" />
+                    <span className="hidden sm:inline">QR Check-In</span>
+                </button>
+                <button
+                    type="button"
+                    onClick={() => setMobileDrawer(mobileDrawer === 'winners' ? 'none' : 'winners')}
+                    className="lg:hidden bg-emerald-950/85 border border-amber-300/45 text-amber-100 px-3 py-2 rounded-full text-xs font-bold backdrop-blur-md shadow-lg"
+                >
+                    <i className="fa-solid fa-trophy text-amber-300 mr-1" /> ({totalWinnersCount})
+                </button>
+                <button
+                    type="button"
+                    onClick={toggleFullscreen}
+                    title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                    className="w-10 h-10 bg-emerald-950/85 hover:bg-emerald-900 backdrop-blur-md text-amber-100 rounded-full shadow-lg border border-amber-300/45 transition flex items-center justify-center"
+                >
+                    <i className={`fa-solid ${isFullscreen ? 'fa-compress' : 'fa-expand'}`} />
+                </button>
+                <button
+                    type="button"
+                    onClick={() => setIsMuted(!isMuted)}
+                    title={isMuted ? 'Unmute Sound' : 'Mute Sound'}
+                    className="w-10 h-10 bg-emerald-950/85 hover:bg-emerald-900 backdrop-blur-md text-amber-100 rounded-full shadow-lg border border-amber-300/45 transition flex items-center justify-center"
+                >
+                    <i className={`fa-solid ${isMuted ? 'fa-volume-xmark text-rose-400' : 'fa-volume-high'}`} />
+                </button>
+                <button
+                    type="button"
+                    onClick={() => setSettingsOpen(!settingsOpen)}
+                    title="Cloud Settings"
+                    className="w-10 h-10 bg-emerald-950/85 hover:bg-emerald-900 backdrop-blur-md text-amber-100 rounded-full shadow-lg border border-amber-300/45 transition flex items-center justify-center"
+                >
+                    <i className="fa-solid fa-gear" />
+                </button>
+            </div>
+
+            {/* MAIN CONTENT STAGE */}
+            <div className="relative z-10 h-screen w-full flex flex-col items-center pointer-events-auto">
+                {/* Stage Title Banner */}
+                {config.title.trim().length > 0 && (
+                    <div
+                        id="topTitleContainer"
+                        className="w-full flex justify-center px-16 z-20 transition-all duration-150"
+                        style={{ paddingTop: `${config.title_pos ?? 18}px` }}
+                    >
+                        <button
+                            type="button"
+                            onClick={() => setSettingsOpen(true)}
+                            title="Click to edit title in Cloud Settings"
+                            className="px-7 py-1.5 rounded-full bg-emerald-950/82 hover:bg-emerald-950/95 border border-amber-300/55 backdrop-blur-md shadow-xl transition cursor-pointer"
+                        >
+                            <h1
+                                className="font-black tracking-wide text-center leading-tight"
+                                style={{ fontSize: `${config.title_size ?? 34}px`, color: config.title_color || '#fef3c7' }}
+                            >
+                                {config.title}
+                            </h1>
+                        </button>
+                    </div>
+                )}
+
+                <div className="flex-1 w-full flex items-center justify-center relative px-4">
+                    {/* LEFT SIDEBAR: Wheel Pool / Pending Approval Filter / Master List */}
+                    <aside
+                        className={`${
+                            mobileDrawer === 'left'
+                                ? 'flex fixed left-4 right-4 top-20 bottom-5 z-50 lg:right-auto lg:w-72'
+                                : 'hidden lg:flex lg:fixed lg:left-5 lg:top-20 lg:bottom-5 lg:w-72'
+                        } flex-col bg-white/92 backdrop-blur-md border border-amber-300/70 shadow-2xl rounded-2xl p-3 pointer-events-auto`}
+                    >
+                        {/* 3-Tab Switcher */}
+                        <div className="grid grid-cols-3 gap-1 bg-emerald-950/8 p-1 rounded-xl mb-2.5">
+                            <button
+                                type="button"
+                                onClick={() => setLeftTab('wheel')}
+                                className={`py-1.5 rounded-lg text-[11px] font-black transition ${
+                                    leftTab === 'wheel'
+                                        ? 'bg-emerald-900 text-amber-200 shadow-xs'
+                                        : 'text-emerald-950/70 hover:text-emerald-950'
+                                }`}
+                            >
+                                Wheel ({wheelEntries.length})
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setLeftTab('pending')}
+                                className={`py-1.5 rounded-lg text-[11px] font-black transition relative ${
+                                    leftTab === 'pending'
+                                        ? 'bg-amber-500 text-emerald-950 shadow-xs'
+                                        : pendingEntries.length > 0
+                                          ? 'text-amber-700 bg-amber-100 hover:bg-amber-200'
+                                          : 'text-emerald-950/70 hover:text-emerald-950'
+                                }`}
+                            >
+                                Filter ({pendingEntries.length})
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setLeftTab('master')}
+                                className={`py-1.5 rounded-lg text-[11px] font-black transition ${
+                                    leftTab === 'master'
+                                        ? 'bg-emerald-900 text-amber-200 shadow-xs'
+                                        : 'text-emerald-950/70 hover:text-emerald-950'
+                                }`}
+                            >
+                                Master ({masterList.length})
+                            </button>
+                        </div>
+
+                        {/* TAB 1: WHEEL POOL (+ / -) */}
+                        {leftTab === 'wheel' && (
+                            <>
+                                <form onSubmit={handleQuickAddWheelGuest} className="flex gap-1.5 mb-2">
+                                    <input
+                                        type="text"
+                                        value={quickAddName}
+                                        onChange={(e) => setQuickAddName(e.target.value)}
+                                        placeholder="Add participant..."
+                                        className="flex-1 min-w-0 text-xs bg-white border border-emerald-200 rounded-lg px-2.5 py-1.5 text-gray-800 placeholder-gray-400 outline-none focus:ring-2 focus:ring-emerald-500"
+                                    />
+                                    <button
+                                        type="submit"
+                                        disabled={addingGuest || !quickAddName.trim() || isSpinning}
+                                        className="bg-emerald-800 hover:bg-emerald-700 disabled:opacity-45 text-amber-100 text-xs font-black px-2.5 py-1.5 rounded-lg transition shrink-0"
+                                    >
+                                        <i className="fa-solid fa-plus" /> Add
+                                    </button>
+                                </form>
+
+                                <div className="relative mb-2">
+                                    <i className="fa-solid fa-magnifying-glass text-[10px] text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                                    <input
+                                        type="text"
+                                        value={searchQuery}
+                                        onChange={(e) => setSearchQuery(e.target.value)}
+                                        placeholder="Search wheel pool..."
+                                        className="w-full text-[11px] bg-white border border-gray-200 rounded-lg pl-7 pr-2.5 py-1 text-gray-700 outline-none"
+                                    />
+                                </div>
+
+                                <div className="flex-1 overflow-y-auto space-y-1 pr-1">
+                                    {filteredWheelEntries.length === 0 ? (
+                                        <div className="text-center text-xs text-gray-400 py-8 px-2">
+                                            No active guests on the wheel. Add manually, scan QR, or push from Master List.
+                                        </div>
+                                    ) : (
+                                        filteredWheelEntries.map((p, idx) => (
+                                            <div
+                                                key={p.id}
+                                                className="group bg-white hover:bg-emerald-50/70 px-2.5 py-1.5 rounded-lg border border-amber-200/60 flex items-center justify-between gap-2 shadow-xs"
+                                            >
+                                                <div className="min-w-0 flex items-center gap-1.5">
+                                                    <span className="text-[10px] font-bold text-emerald-700/70 w-5 shrink-0">
+                                                        {idx + 1}.
+                                                    </span>
+                                                    <span className="text-xs font-semibold text-emerald-950 truncate" title={p.name}>
+                                                        {p.name}
+                                                    </span>
+                                                    {p.source === 'qr' && (
+                                                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 shrink-0">
+                                                            QR
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleRemoveWheelGuest(p)}
+                                                    disabled={isSpinning || busyRowId === p.id}
+                                                    title="Remove from wheel"
+                                                    className="text-gray-400 hover:text-rose-600 hover:bg-rose-50 w-5 h-5 rounded flex items-center justify-center text-xs transition shrink-0"
+                                                >
+                                                    <i className="fa-solid fa-minus" />
+                                                </button>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+                            </>
+                        )}
+
+                        {/* TAB 2: PENDING QR FILTER QUEUE */}
+                        {leftTab === 'pending' && (
+                            <>
+                                <div className="mb-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] space-y-1.5">
+                                    <label className="flex items-center gap-2 cursor-pointer font-bold text-amber-950">
+                                        <input
+                                            type="checkbox"
+                                            checked={config.rule_filter_master_list}
+                                            onChange={(e) => patchConfig({ rule_filter_master_list: e.target.checked })}
+                                            className="rounded accent-emerald-700 w-3.5 h-3.5"
+                                        />
+                                        Require Master List Check
+                                    </label>
+                                    <p className="text-[10px] text-amber-800/80 leading-snug">
+                                        {config.rule_filter_master_list
+                                            ? 'ON: QR guests matching Master List auto-enter wheel; unmatched wait below for approval.'
+                                            : 'OFF: All QR check-ins enter the official wheel directly without approval.'}
+                                    </p>
+                                </div>
+
+                                {pendingEntries.length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={handleApproveAllPending}
+                                        className="w-full mb-2 bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-black py-1.5 rounded-lg transition shadow-xs"
+                                    >
+                                        <i className="fa-solid fa-check-double mr-1" /> Approve All ({pendingEntries.length})
+                                    </button>
+                                )}
+
+                                <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
+                                    {filteredPendingEntries.length === 0 ? (
+                                        <div className="text-center text-xs text-gray-400 py-8 px-2">
+                                            No unmatched QR guests waiting for approval.
+                                        </div>
+                                    ) : (
+                                        filteredPendingEntries.map((p) => (
+                                            <div
+                                                key={p.id}
+                                                className="bg-amber-50/70 p-2 rounded-xl border border-amber-300/70 space-y-1.5 shadow-xs"
+                                            >
+                                                <div className="flex items-start justify-between gap-2">
+                                                    <div className="min-w-0">
+                                                        <div className="text-xs font-bold text-gray-900 truncate">{p.name}</div>
+                                                        <div className="text-[10px] text-amber-800 font-medium">
+                                                            Unlisted QR • {new Date(p.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <div className="flex items-center gap-1">
+                                                    <button
+                                                        type="button"
+                                                        disabled={busyRowId === p.id}
+                                                        onClick={() => handleApprovePending(p, false)}
+                                                        className="flex-1 bg-emerald-700 hover:bg-emerald-600 text-white text-[10px] font-black py-1 rounded-md transition"
+                                                    >
+                                                        ✓ Approve
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={busyRowId === p.id}
+                                                        onClick={() => handleApprovePending(p, true)}
+                                                        title="Approve and also save into Master List"
+                                                        className="bg-amber-200 hover:bg-amber-300 text-amber-950 text-[10px] font-bold px-2 py-1 rounded-md transition"
+                                                    >
+                                                        ★ +List
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={busyRowId === p.id}
+                                                        onClick={() => handleRejectPending(p)}
+                                                        title="Reject"
+                                                        className="bg-rose-100 hover:bg-rose-200 text-rose-700 text-[10px] font-bold px-2 py-1 rounded-md transition"
+                                                    >
+                                                        ✕
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+                            </>
+                        )}
+
+                        {/* TAB 3: EVENT PRE-REGISTERED MASTER LIST */}
+                        {leftTab === 'master' && (
+                            <>
+                                <div className="flex gap-1.5 mb-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setImportModalOpen(true)}
+                                        className="flex-1 bg-emerald-800 hover:bg-emerald-700 text-amber-100 text-[11px] font-black py-1.5 px-2.5 rounded-lg transition flex items-center justify-center gap-1"
+                                    >
+                                        <i className="fa-solid fa-file-import" /> Paste / Import
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={handlePushMasterToWheel}
+                                        title="Send all Master List names straight to wheel"
+                                        className="bg-amber-500 hover:bg-amber-400 text-emerald-950 text-[11px] font-black py-1.5 px-2.5 rounded-lg transition"
+                                    >
+                                        → Wheel
+                                    </button>
+                                </div>
+
+                                <form onSubmit={handleAddSingleMaster} className="flex gap-1.5 mb-2">
+                                    <input
+                                        type="text"
+                                        value={newMasterSingle}
+                                        onChange={(e) => setNewMasterSingle(e.target.value)}
+                                        placeholder="Add name to Master List..."
+                                        className="flex-1 min-w-0 text-xs bg-white border border-gray-200 rounded-lg px-2.5 py-1.5 text-gray-800 outline-none"
+                                    />
+                                    <button
+                                        type="submit"
+                                        disabled={!newMasterSingle.trim()}
+                                        className="bg-gray-800 hover:bg-gray-700 disabled:opacity-40 text-white text-xs font-bold px-2.5 rounded-lg"
+                                    >
+                                        +
+                                    </button>
+                                </form>
+
+                                <div className="relative mb-2">
+                                    <i className="fa-solid fa-magnifying-glass text-[10px] text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                                    <input
+                                        type="text"
+                                        value={searchQuery}
+                                        onChange={(e) => setSearchQuery(e.target.value)}
+                                        placeholder="Search Master List..."
+                                        className="w-full text-[11px] bg-white border border-gray-200 rounded-lg pl-7 pr-2.5 py-1 text-gray-700 outline-none"
+                                    />
+                                </div>
+
+                                <div className="flex-1 overflow-y-auto space-y-1 pr-1">
+                                    {filteredMasterList.length === 0 ? (
+                                        <div className="text-center text-xs text-gray-400 py-8 px-2">
+                                            Import your pre-registered guest list here for automatic QR calibration.
+                                        </div>
+                                    ) : (
+                                        filteredMasterList.map((name, idx) => (
+                                            <div
+                                                key={`${name}-${idx}`}
+                                                className="bg-white px-2.5 py-1.5 rounded-lg border border-gray-200 flex items-center justify-between gap-2 text-xs"
+                                            >
+                                                <span className="truncate font-medium text-gray-800">
+                                                    <span className="text-[10px] text-gray-400 mr-1.5">{idx + 1}.</span>
+                                                    {name}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleRemoveMasterItem(name)}
+                                                    className="text-gray-300 hover:text-rose-600 text-xs px-1"
+                                                >
+                                                    <i className="fa-solid fa-xmark" />
+                                                </button>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+
+                                {masterList.length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={async () => {
+                                            const r = await Swal.fire({
+                                                title: 'Clear Master List?',
+                                                text: 'Removes all names from the verification Master List (does not delete active wheel guests).',
+                                                icon: 'warning',
+                                                showCancelButton: true,
+                                                confirmButtonText: 'Clear',
+                                            });
+                                            if (r.isConfirmed) await patchConfig({ master_list: [] });
+                                        }}
+                                        className="mt-2 text-[11px] text-rose-600 hover:underline font-bold text-center"
+                                    >
+                                        Clear Master List ({masterList.length})
+                                    </button>
+                                )}
+                            </>
+                        )}
+                    </aside>
+
+                    {/* CENTER WHEEL STAGE */}
+                    <div className="flex flex-col items-center justify-center relative -mt-2">
+                        <div className="w-[min(62vh,545px)] h-[min(62vh,545px)] relative flex items-center justify-center">
+                            {/* Animated Top Pointer Arrow */}
+                            <div
+                                className={`absolute top-0 left-1/2 -translate-x-1/2 -translate-y-4 z-30 drop-shadow-[0_6px_12px_rgba(0,0,0,0.45)] pointer-events-none flex flex-col items-center transition-transform duration-75 ${
+                                    pointerBounce ? '-rotate-12 scale-105' : 'rotate-0'
+                                }`}
+                            >
+                                <div className="w-5 h-5 rounded-full bg-amber-300 border-2 border-emerald-950 -mb-2 shadow" />
+                                <div className="w-0 h-0 border-l-[17px] border-l-transparent border-r-[17px] border-r-transparent border-t-[40px] border-t-rose-700" />
+                            </div>
+
+                            {/* Golden Halo Wheel Container */}
+                            <div
+                                ref={wheelContainerRef}
+                                className="w-full h-full rounded-full p-2.5 bg-gradient-to-br from-amber-200 via-amber-400 to-amber-200 shadow-[0_24px_65px_rgba(20,45,35,0.48)] relative flex items-center justify-center"
+                            >
+                                <div className="w-full h-full rounded-full bg-emerald-950 overflow-hidden flex items-center justify-center relative">
+                                    <canvas ref={wheelCanvasRef} className="block" />
+                                </div>
+                                {/* Center Hub Cap */}
+                                <div className="absolute w-14 h-14 rounded-full bg-gradient-to-br from-emerald-900 to-emerald-950 border-2 border-amber-300 shadow-[0_0_20px_rgba(0,0,0,0.5)] flex items-center justify-center pointer-events-none">
+                                    <span className="text-[10px] font-black tracking-widest text-amber-200 uppercase">
+                                        {scope === 'home' ? 'ZTO' : 'DRAW'}
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* PRE-SPIN ROUND NAME + SPIN CONTROL DOCK */}
+                        <div className="mt-3 flex flex-col items-center gap-2 z-30">
+                            <div className="flex flex-wrap items-center justify-center gap-2.5">
+                                <div className="bg-white/95 backdrop-blur-md rounded-full pl-3.5 pr-2 py-1.5 shadow-lg border border-amber-300 flex items-center gap-2">
+                                    <span className="text-[11px] font-black uppercase tracking-wider text-emerald-900">
+                                        Draw Name:
+                                    </span>
+                                    <input
+                                        type="text"
+                                        value={roundNameInput}
+                                        disabled={isSpinning}
+                                        onChange={(e) => {
+                                            setRoundNameTouched(true);
+                                            setRoundNameInput(e.target.value);
+                                        }}
+                                        placeholder={`Draw #${rounds.length + 1} (e.g. Grand Prize)`}
+                                        className="w-40 sm:w-48 text-xs font-bold text-gray-900 bg-transparent outline-none placeholder-gray-400"
+                                    />
+                                </div>
+
+                                <button
+                                    type="button"
+                                    onClick={startSpin}
+                                    disabled={isSpinning}
+                                    className="cursor-pointer bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900 hover:from-emerald-800 hover:to-teal-800 text-amber-200 text-2xl sm:text-3xl font-black px-9 py-2 rounded-full shadow-[0_12px_30px_rgba(6,78,59,0.5)] hover:scale-105 active:scale-95 transition-all flex items-center gap-2 border-2 border-amber-300/85 disabled:opacity-75 tracking-wider"
+                                >
+                                    <i className="fa-solid fa-crown text-amber-300 text-lg" />
+                                    {isSpinning ? 'SPINNING...' : 'SPIN'}
+                                </button>
+                            </div>
+
+                            {/* Quick Rule Status Pill */}
+                            <button
+                                type="button"
+                                onClick={() => setSettingsOpen(true)}
+                                className="bg-emerald-950/80 hover:bg-emerald-950 text-amber-100 backdrop-blur-md rounded-full px-4 py-1 shadow border border-amber-300/40 flex flex-wrap items-center justify-center gap-2 text-[11px] font-bold transition"
+                            >
+                                <span>
+                                    Winners/Spin: <strong className="text-amber-300">{config.draw_count}</strong>
+                                </span>
+                                <span className="text-amber-400/60">•</span>
+                                <span>{Math.round((config.spin_duration_ms || 8000) / 1000)}s</span>
+                                <span className="text-amber-400/60">•</span>
+                                <span>{config.rule_remove_winner ? 'No Repeat' : 'Repeat Allowed'}</span>
+                                <span className="text-amber-400/60">•</span>
+                                <span>QR Filter: {config.rule_filter_master_list ? 'ON' : 'OFF'}</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* RIGHT SIDEBAR: PER-SPIN NAMED ROUNDS & WINNERS */}
+                    <aside
+                        className={`${
+                            mobileDrawer === 'winners'
+                                ? 'flex fixed left-4 right-4 top-20 bottom-5 z-50 lg:left-auto lg:w-72'
+                                : 'hidden lg:flex lg:fixed lg:right-5 lg:top-20 lg:bottom-5 lg:w-72'
+                        } flex-col bg-white/92 backdrop-blur-md border border-amber-300/70 shadow-2xl rounded-2xl p-3 pointer-events-auto`}
+                    >
+                        <div className="flex justify-between items-center pb-2 mb-2 border-b border-amber-200/80">
+                            <h3 className="font-black text-emerald-950 text-xs uppercase tracking-wider flex items-center gap-1.5">
+                                <i className="fa-solid fa-trophy text-amber-600" />
+                                Rounds ({rounds.length})
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={handleDownloadWinners}
+                                className="text-xs text-emerald-800 hover:bg-emerald-50 font-bold px-2.5 py-1 rounded-lg border border-emerald-200 transition flex items-center gap-1"
+                            >
+                                <i className="fa-solid fa-download" /> Save
+                            </button>
+                        </div>
+
+                        <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+                            {rounds.length === 0 ? (
+                                <div className="h-full flex flex-col items-center justify-center text-center text-xs text-emerald-900/55 px-3">
+                                    <i className="fa-solid fa-champagne-glasses text-2xl text-amber-500/60 mb-2" />
+                                    Name your draw round above SPIN and spin to record winners per round!
+                                </div>
+                            ) : (
+                                rounds.map((round) => (
+                                    <div
+                                        key={round.id}
+                                        className="bg-white rounded-xl border border-amber-300/75 shadow-xs overflow-hidden"
+                                    >
+                                        <div className="px-2.5 py-1.5 bg-emerald-950/5 border-b border-amber-200/60 flex items-center justify-between gap-2">
+                                            <div className="min-w-0">
+                                                <div className="text-xs font-black text-emerald-950 truncate">
+                                                    {round.round_name}
+                                                </div>
+                                                <div className="text-[10px] text-amber-700 font-semibold">
+                                                    #{round.round_number} • {new Date(round.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleUndoEntireRound(round)}
+                                                title="Undo whole round"
+                                                className="text-gray-400 hover:text-rose-600 text-xs px-1 transition shrink-0"
+                                            >
+                                                <i className="fa-solid fa-rotate-left" />
+                                            </button>
+                                        </div>
+                                        <div className="p-2 space-y-1">
+                                            {round.winners.map((w) => (
+                                                <div
+                                                    key={w.entry_id}
+                                                    className="flex items-center justify-between gap-2 text-xs font-bold text-gray-800 px-1.5 py-0.5 rounded hover:bg-amber-50"
+                                                >
+                                                    <span className="truncate">{w.name}</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleUndoSingleWinner(round, w.entry_id, w.name)}
+                                                        title="Return guest to wheel"
+                                                        className="text-gray-300 hover:text-rose-600 text-[11px] shrink-0"
+                                                    >
+                                                        <i className="fa-solid fa-xmark" />
+                                                    </button>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </aside>
+                </div>
+            </div>
+
+            {/* FULL-STAGE ANIMATED WINNER REVEAL PAGE (NO TICKET CODE!) */}
+            <div
+                aria-hidden={!bigWinnerModalOpen}
+                className={`fixed inset-0 z-[100] flex items-center justify-center bg-black/82 backdrop-blur-md transition-all duration-500 ${
+                    bigWinnerModalOpen ? 'visible opacity-100 pointer-events-auto' : 'invisible opacity-0 pointer-events-none'
+                }`}
+            >
+                <div
+                    className={`w-[92%] max-w-4xl max-h-[88vh] rounded-3xl border-4 border-amber-300 flex flex-col relative overflow-hidden transition-all duration-700 ${
+                        bigWinnerModalOpen ? 'scale-100 translate-y-0 opacity-100' : 'scale-75 translate-y-8 opacity-0'
+                    } bg-gradient-to-br from-emerald-950 via-emerald-900 to-teal-950 shadow-[0_30px_100px_rgba(245,158,11,0.35)]`}
+                >
+                    <div
+                        className="absolute -inset-24 opacity-20 pointer-events-none animate-[spin_28s_linear_infinite]"
+                        style={{
+                            background:
+                                'repeating-conic-gradient(from 0deg, rgba(251,191,36,0.4) 0deg 10deg, transparent 10deg 20deg)',
+                        }}
+                    />
+
+                    <div className="text-center pt-10 pb-3 px-6 z-10">
+                        <div className="inline-flex items-center gap-2 bg-amber-400/20 border border-amber-300/60 text-amber-200 text-xs sm:text-sm font-black uppercase tracking-[0.22em] px-5 py-1.5 rounded-full mb-4 animate-bounce">
+                            <i className="fa-solid fa-crown text-amber-300" />
+                            {bigWinnerRoundName || 'Official Winner Reveal'}
+                        </div>
+                        <p className="text-amber-100/80 text-xs sm:text-sm font-bold uppercase tracking-[0.22em] mb-1">
+                            {config.title || projectName || 'Lucky Draw'}
+                        </p>
+                        <h2
+                            className="text-amber-300 font-black text-4xl sm:text-5xl md:text-6xl uppercase tracking-widest drop-shadow-xl"
+                            style={{ textShadow: '0 4px 18px rgba(0,0,0,0.65)' }}
+                        >
+                            Congratulations
+                        </h2>
+                    </div>
+
+                    <div className="flex-1 overflow-y-auto px-6 py-5 z-10 text-center flex flex-col items-center justify-center gap-4">
+                        {bigWinnerNames.map((name, i) => (
+                            <div
+                                key={i}
+                                className="bg-gradient-to-r from-emerald-950/75 via-emerald-900/80 to-emerald-950/75 backdrop-blur-md text-white font-black text-3xl sm:text-5xl md:text-6xl py-7 px-10 rounded-2xl border-2 border-amber-300 shadow-[0_0_45px_rgba(251,191,36,0.32)] w-full max-w-3xl"
+                                style={{ textShadow: '0 3px 14px rgba(0,0,0,0.6)' }}
+                            >
+                                <div>{name}</div>
+                            </div>
+                        ))}
+                    </div>
+
+                    <div className="pb-8 pt-4 flex items-center justify-center gap-4 z-10">
+                        <button
+                            type="button"
+                            onClick={() => setBigWinnerModalOpen(false)}
+                            className="bg-gradient-to-r from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-emerald-950 text-lg sm:text-xl font-black px-10 py-3 rounded-full shadow-xl hover:scale-105 transition transform border-b-4 border-amber-700"
+                        >
+                            Back to Wheel
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            {/* SETTINGS DRAWER (CHECKBOX RULES + BACKGROUND UPLOAD + TITLE) */}
+            <div
+                className={`fixed inset-y-0 right-0 w-80 sm:w-96 bg-white shadow-2xl z-[80] flex flex-col text-gray-800 font-sans border-l border-gray-200 transition-transform duration-300 ${
+                    settingsOpen ? 'translate-x-0' : 'translate-x-full'
+                }`}
+            >
+                <div className="p-5 bg-emerald-950 text-amber-50 flex justify-between items-center shadow-md">
+                    <h2 className="font-bold text-lg flex items-center gap-2">
+                        <i className="fa-solid fa-sliders text-amber-300" /> Lucky Draw Settings
+                    </h2>
+                    <button
+                        type="button"
+                        aria-label="Close Settings"
+                        onClick={() => setSettingsOpen(false)}
+                        className="hover:text-amber-300 transition"
+                    >
+                        <i className="fa-solid fa-xmark text-xl" />
+                    </button>
+                </div>
+
+                <div className="p-5 flex-1 overflow-y-auto space-y-5">
+                    {/* 1. CHECKBOX RULES */}
+                    <div className="bg-emerald-50 p-4 rounded-xl border border-emerald-200 space-y-3">
+                        <h3 className="text-xs font-black text-emerald-900 uppercase flex items-center gap-2">
+                            <i className="fa-solid fa-list-check" /> Draw Rules (Checkbox Controls)
+                        </h3>
+
+                        <label className="flex items-start gap-2.5 cursor-pointer bg-white p-2.5 rounded-lg border border-emerald-100">
+                            <input
+                                type="checkbox"
+                                checked={config.rule_remove_winner}
+                                onChange={(e) => patchConfig({ rule_remove_winner: e.target.checked })}
+                                className="mt-0.5 rounded accent-emerald-700 w-4 h-4 shrink-0"
+                            />
+                            <div>
+                                <div className="text-xs font-bold text-gray-900">Remove Winner After Draw</div>
+                                <div className="text-[10px] text-gray-500">Checked: winners leave the wheel (no repeat win). Unchecked: winners stay on wheel.</div>
+                            </div>
+                        </label>
+
+                        <label className="flex items-start gap-2.5 cursor-pointer bg-white p-2.5 rounded-lg border border-emerald-100">
+                            <input
+                                type="checkbox"
+                                checked={config.rule_filter_master_list}
+                                onChange={(e) => patchConfig({ rule_filter_master_list: e.target.checked })}
+                                className="mt-0.5 rounded accent-emerald-700 w-4 h-4 shrink-0"
+                            />
+                            <div>
+                                <div className="text-xs font-bold text-gray-900">Filter QR Check-In by Master List</div>
+                                <div className="text-[10px] text-gray-500">
+                                    Checked (e.g. BIF): verifies QR names against Master List; unmatched wait for Approve. Unchecked (e.g. Dinner): QR enters wheel directly.
+                                </div>
+                            </div>
+                        </label>
+
+                        <label className="flex items-start gap-2.5 cursor-pointer bg-white p-2.5 rounded-lg border border-emerald-100">
+                            <input
+                                type="checkbox"
+                                checked={config.rule_prevent_duplicate_qr}
+                                onChange={(e) => patchConfig({ rule_prevent_duplicate_qr: e.target.checked })}
+                                className="mt-0.5 rounded accent-emerald-700 w-4 h-4 shrink-0"
+                            />
+                            <div>
+                                <div className="text-xs font-bold text-gray-900">Block Duplicate QR Scan</div>
+                                <div className="text-[10px] text-gray-500">Prevents same full name from scanning QR multiple times.</div>
+                            </div>
+                        </label>
+
+                        <label className="flex items-start gap-2.5 cursor-pointer bg-white p-2.5 rounded-lg border border-emerald-100">
+                            <input
+                                type="checkbox"
+                                checked={config.rule_auto_round_names}
+                                onChange={(e) => patchConfig({ rule_auto_round_names: e.target.checked })}
+                                className="mt-0.5 rounded accent-emerald-700 w-4 h-4 shrink-0"
+                            />
+                            <div>
+                                <div className="text-xs font-bold text-gray-900">Auto-Increment Draw Name</div>
+                                <div className="text-[10px] text-gray-500">Automatically suggests Draw #1, Draw #2 after each spin.</div>
+                            </div>
+                        </label>
+
+                        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-emerald-200/70">
+                            <div>
+                                <label className="block text-[11px] font-bold text-gray-600 mb-1">
+                                    Winners / Spin
+                                </label>
+                                <input
+                                    type="number"
+                                    min="1"
+                                    max="20"
+                                    value={config.draw_count}
+                                    onChange={(e) =>
+                                        patchConfig({ draw_count: Math.max(1, parseInt(e.target.value, 10) || 1) })
+                                    }
+                                    className="w-full text-xs font-bold border border-emerald-200 rounded-lg px-2.5 py-1.5 bg-white"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-[11px] font-bold text-gray-600 mb-1">
+                                    Spin Duration
+                                </label>
+                                <select
+                                    value={config.spin_duration_ms}
+                                    onChange={(e) => patchConfig({ spin_duration_ms: Number(e.target.value) })}
+                                    className="w-full text-xs font-bold border border-emerald-200 rounded-lg px-2.5 py-1.5 bg-white"
+                                >
+                                    <option value={3000}>3 sec (Quick)</option>
+                                    <option value={5000}>5 sec (Standard)</option>
+                                    <option value={8000}>8 sec (Suspense)</option>
+                                    <option value={10000}>10 sec (Finale)</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div>
+                            <div className="flex justify-between text-[11px] font-bold text-gray-600 mb-1">
+                                <span>Post-Stop Reveal Delay</span>
+                                <span>{((config.reveal_delay_ms ?? 500) / 1000).toFixed(1)}s</span>
+                            </div>
+                            <input
+                                type="range"
+                                min="0"
+                                max="2000"
+                                step="100"
+                                value={config.reveal_delay_ms ?? 500}
+                                onChange={(e) => patchConfig({ reveal_delay_ms: Number(e.target.value) })}
+                                className="w-full"
+                            />
+                        </div>
+                    </div>
+
+                    {/* 2. BACKGROUND UPLOAD & PRESETS */}
+                    <div className="bg-amber-50 p-4 rounded-xl border border-amber-200 space-y-3">
+                        <h3 className="text-xs font-black text-amber-900 uppercase flex items-center gap-2">
+                            <i className="fa-solid fa-image" /> Stage Background
+                        </h3>
+
+                        <label className="cursor-pointer flex items-center justify-center gap-2 w-full bg-amber-500 hover:bg-amber-600 text-white text-xs font-black py-2.5 px-3 rounded-xl shadow transition">
+                            <i className={`fa-solid ${uploadingBg ? 'fa-circle-notch fa-spin' : 'fa-cloud-arrow-up'}`} />
+                            {uploadingBg ? 'Uploading...' : 'Upload & Replace Background'}
+                            <input
+                                type="file"
+                                accept="image/*"
+                                disabled={uploadingBg}
+                                onChange={handleBgFileUpload}
+                                className="hidden"
+                            />
+                        </label>
+
+                        <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                                type="button"
+                                onClick={() => patchConfig({ bg_image: EMERALD_VELVET_BG })}
+                                className={`text-[11px] font-bold py-1.5 px-2 rounded-lg border transition ${
+                                    config.bg_image === EMERALD_VELVET_BG
+                                        ? 'bg-emerald-900 text-amber-200 border-emerald-900'
+                                        : 'bg-white text-gray-700 border-gray-200'
+                                }`}
+                            >
+                                Royal Emerald
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => patchConfig({ bg_image: MIDNIGHT_GOLD_BG })}
+                                className={`text-[11px] font-bold py-1.5 px-2 rounded-lg border transition ${
+                                    config.bg_image === MIDNIGHT_GOLD_BG
+                                        ? 'bg-emerald-900 text-amber-200 border-emerald-900'
+                                        : 'bg-white text-gray-700 border-gray-200'
+                                }`}
+                            >
+                                Midnight Gold
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => patchConfig({ bg_image: SECRET_GARDEN_BG })}
+                                className={`text-[11px] font-bold py-1.5 px-2 rounded-lg border transition ${
+                                    config.bg_image === SECRET_GARDEN_BG
+                                        ? 'bg-emerald-900 text-amber-200 border-emerald-900'
+                                        : 'bg-white text-gray-700 border-gray-200'
+                                }`}
+                            >
+                                Secret Garden
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => patchConfig({ bg_image: CLASSIC_GRADIENT_BG })}
+                                className={`text-[11px] font-bold py-1.5 px-2 rounded-lg border transition ${
+                                    config.bg_image === CLASSIC_GRADIENT_BG
+                                        ? 'bg-emerald-900 text-amber-200 border-emerald-900'
+                                        : 'bg-white text-gray-700 border-gray-200'
+                                }`}
+                            >
+                                Classic Gradient
+                            </button>
+                        </div>
+
+                        <div className="flex gap-2">
+                            <input
+                                type="url"
+                                value={customBgInput}
+                                onChange={(e) => setCustomBgInput(e.target.value)}
+                                placeholder="Or paste image URL..."
+                                className="flex-1 text-xs border border-amber-200 rounded-lg px-2.5 py-1.5 bg-white outline-none"
+                            />
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (customBgInput.trim()) {
+                                        patchConfig({ bg_image: `url(${customBgInput.trim()})` });
+                                    }
+                                }}
+                                className="bg-amber-700 text-white text-xs font-bold px-3 rounded-lg hover:bg-amber-800"
+                            >
+                                Apply
+                            </button>
+                        </div>
+
+                        <div>
+                            <div className="flex justify-between text-[11px] font-bold text-gray-600 mb-1">
+                                <span>Backdrop Tint Overlay</span>
+                                <span>{config.mask_opacity ?? 0}%</span>
+                            </div>
+                            <input
+                                type="range"
+                                min="0"
+                                max="80"
+                                value={config.mask_opacity ?? 0}
+                                onChange={(e) => patchConfig({ mask_opacity: Number(e.target.value) })}
+                                className="w-full"
+                            />
+                        </div>
+                    </div>
+
+                    {/* 3. TOP TITLE SETTINGS */}
+                    <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
+                        <h3 className="text-xs font-black text-slate-700 uppercase flex items-center gap-2">
+                            <i className="fa-solid fa-text-height" /> Title Settings
+                        </h3>
+                        <input
+                            type="text"
+                            value={config.title}
+                            onChange={(e) => patchConfig({ title: e.target.value })}
+                            placeholder="Event Lucky Draw Title"
+                            className="w-full text-xs font-bold border border-slate-200 rounded-lg px-3 py-2 bg-white outline-none"
+                        />
+                        <div className="grid grid-cols-2 gap-2">
+                            <div>
+                                <div className="flex justify-between text-[11px] font-bold text-gray-500 mb-1">
+                                    <span>Size</span>
+                                    <span>{config.title_size}px</span>
+                                </div>
+                                <input
+                                    type="range"
+                                    min="18"
+                                    max="72"
+                                    value={config.title_size}
+                                    onChange={(e) => patchConfig({ title_size: Number(e.target.value) })}
+                                    className="w-full"
+                                />
+                            </div>
+                            <div>
+                                <div className="flex justify-between text-[11px] font-bold text-gray-500 mb-1">
+                                    <span>Top Offset</span>
+                                    <span>{config.title_pos}px</span>
+                                </div>
+                                <input
+                                    type="range"
+                                    min="6"
+                                    max="140"
+                                    value={config.title_pos}
+                                    onChange={(e) => patchConfig({ title_pos: Number(e.target.value) })}
+                                    className="w-full"
+                                />
+                            </div>
+                        </div>
+                        <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-bold text-gray-600">Title Color</span>
+                            <div className="flex items-center gap-2">
+                                {['#fef3c7', '#ffffff', '#2c4435', '#fbbf24'].map((c) => (
+                                    <button
+                                        key={c}
+                                        type="button"
+                                        onClick={() => patchConfig({ title_color: c })}
+                                        className="w-5 h-5 rounded-full border border-gray-300 shadow-xs"
+                                        style={{ backgroundColor: c }}
+                                    />
+                                ))}
+                                <input
+                                    type="color"
+                                    value={config.title_color}
+                                    onChange={(e) => patchConfig({ title_color: e.target.value })}
+                                    className="w-6 h-6 rounded cursor-pointer border-0"
+                                />
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* 4. POOL RESET ACTIONS (ISOLATED TO THIS SCOPE ONLY!) */}
+                    <div className="space-y-2.5 border-t border-gray-100 pt-4">
+                        <h3 className="text-xs font-black text-gray-500 uppercase">
+                            Pool Reset ({scope === 'home' ? 'Homepage Standalone' : projectName || 'This Event'})
+                        </h3>
+                        <button
+                            type="button"
+                            onClick={handleResetAllRounds}
+                            className="w-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold py-2.5 rounded-xl transition text-xs flex items-center justify-center gap-2"
+                        >
+                            <i className="fa-solid fa-rotate-left" /> Reset All Winners & Rounds
+                        </button>
+                        <button
+                            type="button"
+                            onClick={async () => {
+                                const res = await Swal.fire({
+                                    title: 'Clear All Wheel Participants?',
+                                    text: 'Deletes all checked-in entries in this Lucky Draw only. Your Master List and other events are untouched.',
+                                    icon: 'warning',
+                                    showCancelButton: true,
+                                    confirmButtonColor: '#dc2626',
+                                    confirmButtonText: 'Clear Wheel Pool',
+                                });
+                                if (!res.isConfirmed) return;
+                                await clearLuckyDrawEntries(scope);
+                                await refreshData(true);
+                                Swal.fire('Cleared', 'Wheel entries cleared cleanly.', 'success');
+                            }}
+                            className="w-full text-red-600 hover:bg-red-50 font-bold py-2 rounded-xl transition text-xs flex items-center justify-center gap-2"
+                        >
+                            <i className="fa-solid fa-trash" /> Clear Wheel Entries Only
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            {/* BULK IMPORT MASTER LIST MODAL */}
+            {importModalOpen && (
+                <div className="fixed inset-0 z-[110] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+                    <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-amber-200 space-y-4">
+                        <div className="flex items-center justify-between">
+                            <div>
+                                <h3 className="font-black text-emerald-950 text-base">Import Pre-Registered Master List</h3>
+                                <p className="text-xs text-gray-500">
+                                    Paste names (one per line or copied from Excel). Duplicates and line numbers are cleaned automatically.
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setImportModalOpen(false)}
+                                className="text-gray-400 hover:text-gray-700 text-lg"
+                            >
+                                <i className="fa-solid fa-xmark" />
+                            </button>
+                        </div>
+
+                        <textarea
+                            rows={10}
+                            value={importText}
+                            onChange={(e) => setImportText(e.target.value)}
+                            placeholder={'1\tAfi Agham\n2\tAizuddin Asyraf Mohd Gusti\nAmir Izzat Raduan\n...'}
+                            className="w-full text-xs font-mono border border-gray-300 rounded-xl p-3 text-gray-900 outline-none focus:ring-2 focus:ring-emerald-600"
+                        />
+
+                        <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-emerald-800">
+                                Parsed {parsedImportCount} unique name(s)
+                            </span>
+                            <div className="flex gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setImportModalOpen(false)}
+                                    className="px-4 py-2 text-xs font-bold text-gray-600 hover:bg-gray-100 rounded-lg"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={importingMaster || parsedImportCount === 0}
+                                    onClick={handleImportMasterSubmit}
+                                    className="px-5 py-2 text-xs font-black bg-emerald-800 hover:bg-emerald-700 disabled:opacity-50 text-amber-100 rounded-lg transition"
+                                >
+                                    {importingMaster ? 'Saving...' : 'Save to Master List'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* QR CODE CHECK-IN POSTER MODAL */}
+            {qrModalOpen && (
+                <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+                    <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border-2 border-amber-300 text-center space-y-4 relative">
+                        <button
+                            type="button"
+                            onClick={() => setQrModalOpen(false)}
+                            className="absolute top-4 right-4 text-gray-400 hover:text-gray-700 text-lg"
+                        >
+                            <i className="fa-solid fa-xmark" />
+                        </button>
+
+                        <div>
+                            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-900 text-[11px] font-black uppercase tracking-wider mb-2">
+                                <i className="fa-solid fa-qrcode" />
+                                Guest QR Check-In
+                            </div>
+                            <h3 className="font-black text-lg text-gray-900">{config.title || projectName}</h3>
+                            <p className="text-xs text-gray-500 mt-0.5">
+                                {projectVenue ? `📍 ${projectVenue} • ` : ''}
+                                {config.rule_filter_master_list
+                                    ? 'Master List Calibration ON (unmatched wait for approval)'
+                                    : 'Open Check-In (guests join wheel immediately)'}
+                            </p>
+                        </div>
+
+                        <div className="inline-flex p-4 bg-white rounded-2xl border-2 border-emerald-900/15 shadow-inner">
+                            <QRCodeCanvas
+                                id="ld-qr-canvas"
+                                value={qrCheckInUrl}
+                                size={220}
+                                level="M"
+                                includeMargin
+                            />
+                        </div>
+
+                        <div className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-[11px] font-mono text-gray-700 break-all">
+                            {qrCheckInUrl}
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2">
+                            <button
+                                type="button"
+                                onClick={handleCopyQrUrl}
+                                className="bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold py-2.5 rounded-xl transition"
+                            >
+                                <i className={`fa-solid ${copiedQrLink ? 'fa-check' : 'fa-copy'} mr-1`} />
+                                {copiedQrLink ? 'Copied' : 'Copy'}
+                            </button>
+                            <Link
+                                href={`/public/lucky-draw/${scope}`}
+                                target="_blank"
+                                className="bg-emerald-800 hover:bg-emerald-700 text-amber-100 text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"
+                            >
+                                <i className="fa-solid fa-arrow-up-right-from-square" /> Open
+                            </Link>
+                            <button
+                                type="button"
+                                onClick={handleDownloadQrPng}
+                                className="bg-amber-500 hover:bg-amber-400 text-emerald-950 text-xs font-black py-2.5 rounded-xl transition"
+                            >
+                                <i className="fa-solid fa-download mr-1" /> Poster
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            <audio ref={winSoundRef} src="/assets/celebrate.mp3" preload="metadata" />
+        </div>
+    );
+}
