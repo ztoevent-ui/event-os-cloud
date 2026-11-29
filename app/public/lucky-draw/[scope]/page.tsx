@@ -222,56 +222,36 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
                     : undefined
             }
         >
-            {/* Adaptive Background Layer:
-                - Mobile Portrait (< md) with portrait poster: crisp full-height top-anchored poster framing card
-                - Tablet/Desktop (>= md) or Landscape poster: blurred ambient edgeless stage backdrop */}
+            {/* Adaptive Blurred Ambient Poster Backdrop (fits any phone/tablet/desktop ratio seamlessly without edge clipping) */}
             {hasCustomBgUrl && posterMeta?.url && (
-                <>
-                    <div
-                        className={`fixed inset-0 pointer-events-none z-0 overflow-hidden ${
-                            isPortraitPoster ? 'hidden md:block' : 'block'
+                <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden bg-slate-900">
+                    <img
+                        src={posterMeta.url}
+                        alt=""
+                        aria-hidden="true"
+                        className={`w-full h-full object-cover ${
+                            isPortraitPoster
+                                ? 'blur-3xl scale-110 brightness-90 saturate-125'
+                                : 'brightness-75'
                         }`}
-                    >
-                        <img
-                            src={posterMeta.url}
-                            alt=""
-                            aria-hidden="true"
-                            className={`w-full h-full object-cover ${
-                                isPortraitPoster
-                                    ? 'blur-3xl scale-110 brightness-90 saturate-125'
-                                    : 'brightness-75'
-                            }`}
-                        />
-                        <div className="absolute inset-0 bg-slate-950/35" />
-                    </div>
-
-                    {isPortraitPoster && (
-                        <div className="md:hidden fixed inset-0 pointer-events-none z-0 overflow-hidden bg-sky-100">
-                            <img
-                                src={posterMeta.url}
-                                alt=""
-                                aria-hidden="true"
-                                className="w-full h-full object-cover object-top"
-                            />
-                            <div className="absolute inset-0 bg-gradient-to-b from-transparent via-slate-900/10 to-emerald-950/35" />
-                        </div>
-                    )}
-                </>
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-b from-cyan-950/30 via-slate-950/35 to-emerald-950/50" />
+                </div>
             )}
 
             {/* Main Foreground Container */}
             <div
                 className={`relative z-10 w-full flex flex-col items-center justify-center ${
                     isPortraitPoster
-                        ? 'max-w-4xl md:flex-row md:gap-8 lg:gap-12 pt-[25svh] md:pt-0 pb-4 md:pb-0'
+                        ? 'max-w-4xl md:flex-row gap-3.5 md:gap-8 lg:gap-12 py-2 md:py-0'
                         : 'max-w-md'
                 }`}
             >
-                {/* Framed Uncropped Portrait Poster for Tablet / Desktop */}
+                {/* Framed Uncropped Portrait Poster (Stacked Above Form on Mobile, Side-by-Side on Tablet/Desktop) */}
                 {isPortraitPoster && posterMeta?.url && (
-                    <div className="hidden md:flex flex-shrink-0 items-center justify-center">
+                    <div className="flex flex-shrink-0 items-center justify-center">
                         <div
-                            className="h-[78vh] max-h-[680px] rounded-[24px] overflow-hidden shadow-[0_24px_65px_rgba(6,38,48,0.45)] ring-4 ring-white/90 bg-white"
+                            className="h-[40svh] min-h-[245px] max-h-[360px] md:h-[78vh] md:max-h-[680px] rounded-[20px] md:rounded-[24px] overflow-hidden shadow-[0_18px_50px_rgba(6,38,48,0.45)] ring-[3px] md:ring-4 ring-white/95 bg-white"
                             style={{ aspectRatio: String(posterMeta.ratio || 723 / 1024) }}
                         >
                             <img
@@ -285,9 +265,9 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
 
                 {/* Check-In Form / Status Card */}
                 <div
-                    className={`w-full max-w-[380px] sm:max-w-md rounded-3xl overflow-hidden transition-all ${
+                    className={`w-full max-w-[366px] sm:max-w-md rounded-3xl overflow-hidden transition-all ${
                         isPortraitPoster
-                            ? 'bg-white/93 backdrop-blur-md shadow-[0_22px_60px_rgba(6,38,48,0.42)] border-2 border-white/95'
+                            ? 'bg-white/94 backdrop-blur-md shadow-[0_22px_60px_rgba(6,38,48,0.45)] border-2 border-white/95'
                             : 'bg-white/95 backdrop-blur-md shadow-[0_25px_70px_rgba(0,0,0,0.45)] border-2 border-amber-300/80'
                     }`}
                 >
@@ -295,14 +275,14 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
                     <div
                         className={`text-center relative ${
                             isPortraitPoster
-                                ? 'bg-gradient-to-r from-teal-700 via-cyan-700 to-blue-900 px-5 py-4 border-b border-cyan-200/40'
+                                ? 'bg-gradient-to-r from-teal-700 via-cyan-700 to-blue-900 px-4 py-3 sm:px-5 sm:py-4 border-b border-cyan-200/40'
                                 : 'bg-emerald-950 px-6 py-7 border-b border-amber-300/40'
                         }`}
                     >
                         <div
-                            className={`inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] px-3 py-1 rounded-full ${
+                            className={`inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full ${
                                 isPortraitPoster
-                                    ? 'bg-white/15 border border-white/30 text-amber-200 mb-2'
+                                    ? 'bg-white/15 border border-white/30 text-amber-200 mb-1.5 sm:mb-2'
                                     : 'bg-amber-400/15 border border-amber-300/40 text-amber-300 mb-3'
                             }`}
                         >
@@ -311,14 +291,14 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
                         </div>
                         <h1
                             className={`font-black text-white leading-snug ${
-                                isPortraitPoster ? 'text-lg sm:text-2xl' : 'text-2xl'
+                                isPortraitPoster ? 'text-base sm:text-2xl' : 'text-2xl'
                             }`}
                         >
                             {displayTitle}
                         </h1>
                         {projectInfo?.venue && (
                             <p
-                                className={`text-[11px] sm:text-xs font-medium mt-1 ${
+                                className={`text-[11px] sm:text-xs font-medium mt-0.5 sm:mt-1 ${
                                     isPortraitPoster ? 'text-cyan-100/90' : 'text-emerald-200/80'
                                 }`}
                             >
@@ -331,11 +311,11 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
                     {/* Body */}
                     <div className={isPortraitPoster ? 'p-4 sm:p-6' : 'p-6 sm:p-7'}>
                         {!result ? (
-                            <form onSubmit={handleSubmit} className={isPortraitPoster ? 'space-y-3.5 sm:space-y-4' : 'space-y-5'}>
+                            <form onSubmit={handleSubmit} className={isPortraitPoster ? 'space-y-3 sm:space-y-4' : 'space-y-5'}>
                                 <div
-                                    className={`rounded-2xl text-xs leading-relaxed border ${
+                                    className={`rounded-2xl text-[11px] sm:text-xs leading-relaxed border ${
                                         isPortraitPoster
-                                            ? 'bg-cyan-50/90 border-cyan-200 p-3 text-slate-800'
+                                            ? 'bg-cyan-50/90 border-cyan-200 p-2.5 sm:p-3 text-slate-800'
                                             : 'bg-emerald-50 border-emerald-200 p-3.5 text-emerald-900'
                                     }`}
                                 >
@@ -365,7 +345,7 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
                                 </div>
 
                                 <div>
-                                    <label className="block text-xs font-black uppercase tracking-wider text-gray-700 mb-1.5">
+                                    <label className="block text-[11px] sm:text-xs font-black uppercase tracking-wider text-gray-700 mb-1">
                                         Full Name <span className="text-rose-600">*</span>
                                     </label>
                                     <input
@@ -376,7 +356,7 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
                                         value={fullName}
                                         onChange={(e) => setFullName(e.target.value)}
                                         placeholder="e.g. Afi Agham"
-                                        className={`w-full px-4 py-3 text-base font-bold text-gray-900 bg-white border-2 border-gray-200 rounded-xl outline-none transition ${
+                                        className={`w-full px-3.5 py-2.5 sm:px-4 sm:py-3 text-sm sm:text-base font-bold text-gray-900 bg-white border-2 border-gray-200 rounded-xl outline-none transition ${
                                             isPortraitPoster
                                                 ? 'focus:border-teal-600 focus:ring-2 focus:ring-cyan-200'
                                                 : 'focus:border-emerald-700 focus:ring-2 focus:ring-emerald-200'
@@ -393,7 +373,7 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
                                 <button
                                     type="submit"
                                     disabled={submitting}
-                                    className={`w-full disabled:opacity-60 text-base font-black py-3.5 rounded-xl shadow-lg border-b-4 transition flex items-center justify-center gap-2 ${
+                                    className={`w-full disabled:opacity-60 text-sm sm:text-base font-black py-3 sm:py-3.5 rounded-xl shadow-lg border-b-4 transition flex items-center justify-center gap-2 ${
                                         isPortraitPoster
                                             ? 'bg-gradient-to-r from-teal-600 via-cyan-700 to-blue-900 hover:from-teal-500 hover:to-blue-800 text-amber-200 border-blue-950'
                                             : 'bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900 hover:from-emerald-800 hover:to-teal-800 text-amber-200 border-emerald-950'
