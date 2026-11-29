@@ -216,8 +216,13 @@ export default function LuckyDrawEngine({
         [scope, projectName, nextDefaultRoundName, roundNameTouched]
     );
 
+    const refreshDataRef = useRef(refreshData);
     useEffect(() => {
-        refreshData(false);
+        refreshDataRef.current = refreshData;
+    }, [refreshData]);
+
+    useEffect(() => {
+        refreshDataRef.current(false);
 
         const channelName = `lucky-draw:${scope}`;
         const filterClause = scope === 'home' ? undefined : `project_id=eq.${scope}`;
@@ -240,7 +245,7 @@ export default function LuckyDrawEngine({
                     ...(filterClause ? { filter: filterClause } : {}),
                 },
                 () => {
-                    refreshData(true);
+                    refreshDataRef.current(true);
                 }
             )
             .subscribe((status) => {
@@ -257,7 +262,7 @@ export default function LuckyDrawEngine({
             if (postStopTimerRef.current) clearTimeout(postStopTimerRef.current);
             if (debouncedSaveTimerRef.current) clearTimeout(debouncedSaveTimerRef.current);
         };
-    }, [scope, refreshData]);
+    }, [scope]);
 
     const broadcastRefresh = useCallback(() => {
         broadcastChannelRef.current?.postMessage({ type: 'refresh_data' });

@@ -50,12 +50,17 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
     const winSoundRef = useRef<HTMLAudioElement>(null);
     const audioCtxRef = useRef<AudioContext | null>(null);
     const spinRafRef = useRef<number | null>(null);
+    const spinFinishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const hideChromeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const rotationRef = useRef<number>(0);
     const activeSpinIdRef = useRef<string | null>(null);
+    const activeSpinExpectedEndRef = useRef<number>(0);
     const isSpinningRef = useRef(false);
     const isMutedRef = useRef(isMuted);
+    const wheelNamesRef = useRef<string[]>([]);
+    const handleLiveSignalRef = useRef<(signal: LuckyDrawLiveSignal | null) => void>(() => { });
+    const loadStaticDataRef = useRef<() => void>(() => { });
 
     useEffect(() => {
         isMutedRef.current = isMuted;
@@ -88,6 +93,10 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
             })
             .map((e) => e.name);
     }, [overridePoolNames, entries, config.rule_remove_winner]);
+
+    useEffect(() => {
+        wheelNamesRef.current = wheelNames;
+    }, [wheelNames]);
 
     const fireConfetti = useCallback(() => {
         const end = Date.now() + 3400;
@@ -177,16 +186,63 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
         (signal: LuckyDrawLiveSignal | null) => {
             if (!signal) return;
 
+            const finishSpinReveal = (
+                sig: LuckyDrawLiveSignal,
+                namesSnapshot: string[],
+                playCelebration: boolean
+            ) => {
+                if (spinRafRef.current !== null) {
+                    cancelAnimationFrame(spinRafRef.current);
+                    spinRafRef.current = null;
+                }
+                if (spinFinishTimerRef.current) {
+                    clearTimeout(spinFinishTimerRef.current);
+                    spinFinishTimerRef.current = null;
+                }
+                if (revealTimerRef.current) {
+                    clearTimeout(revealTimerRef.current);
+                    revealTimerRef.current = null;
+                }
+                rotationRef.current = sig.final_rot;
+                setHighlightedSliceIdx(sig.primary_index);
+                renderLuckyDrawWheelCanvas(
+                    wheelCanvasRef.current,
+                    wheelContainerRef.current,
+                    namesSnapshot,
+                    sig.final_rot,
+                    sig.primary_index
+                );
+                setWinnerRoundName(sig.round_name);
+                setWinnerNames(sig.winner_names || []);
+                setWinnerModalOpen(true);
+                setOverridePoolNames(null);
+                setIsSpinning(false);
+                if (playCelebration) {
+                    fireConfetti();
+                    playWheelCelebrationChime(
+                        audioCtxRef.current,
+                        winSoundRef.current,
+                        isMutedRef.current
+                    );
+                }
+                loadStaticData();
+            };
+
             if (signal.status === 'idle') {
                 if (spinRafRef.current !== null) {
                     cancelAnimationFrame(spinRafRef.current);
                     spinRafRef.current = null;
+                }
+                if (spinFinishTimerRef.current) {
+                    clearTimeout(spinFinishTimerRef.current);
+                    spinFinishTimerRef.current = null;
                 }
                 if (revealTimerRef.current) {
                     clearTimeout(revealTimerRef.current);
                     revealTimerRef.current = null;
                 }
                 activeSpinIdRef.current = signal.spin_id || null;
+                activeSpinExpectedEndRef.current = 0;
                 setOverridePoolNames(null);
                 setHighlightedSliceIdx(null);
                 setWinnerModalOpen(false);
@@ -196,12 +252,14 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
             }
 
             if (signal.status === 'revealed') {
-                // Only snap to revealed if not actively finishing the local spin animation
-                if (!isSpinningRef.current) {
-                    setWinnerRoundName(signal.round_name);
-                    setWinnerNames(signal.winner_names || []);
-                    setWinnerModalOpen(true);
-                    setOverridePoolNames(null);
+                // Reveal immediately unless our live local wheel spin is still mid-flight
+                const stillRunningOnTime =
+                    isSpinningRef.current && Date.now() < activeSpinExpectedEndRef.current - 80;
+                if (!stillRunningOnTime) {
+                    const namesSnapshot =
+                        signal.pool_names?.length > 0 ? signal.pool_names : wheelNamesRef.current;
+                    const shouldCelebrate = isSpinningRef.current || activeSpinIdRef.current === signal.spin_id;
+                    finishSpinReveal(signal, namesSnapshot, shouldCelebrate);
                 }
                 return;
             }
@@ -215,9 +273,11 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
                 activeSpinIdRef.current = signal.spin_id;
 
                 if (spinRafRef.current !== null) cancelAnimationFrame(spinRafRef.current);
+                if (spinFinishTimerRef.current) clearTimeout(spinFinishTimerRef.current);
                 if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
 
-                const namesSnapshot = signal.pool_names?.length > 0 ? signal.pool_names : wheelNames;
+                const namesSnapshot =
+                    signal.pool_names?.length > 0 ? signal.pool_names : wheelNamesRef.current;
                 setOverridePoolNames(namesSnapshot);
                 setWinnerModalOpen(false);
                 setHighlightedSliceIdx(null);
@@ -229,8 +289,20 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
                 const finalRot = signal.final_rot;
                 const totalDelta = finalRot - startRot;
                 const duration = Math.max(1500, signal.duration_ms || 8000);
+                const revealDelayMs = Math.max(0, signal.reveal_delay_ms ?? 500);
+                activeSpinExpectedEndRef.current = Date.now() + duration;
+
                 const startTime = performance.now();
                 let lastSpokeStep = Math.floor(startRot / stepDeg);
+
+                // Safety timer: guarantees reveal fires on time even if rAF is throttled in an unfocused tab
+                spinFinishTimerRef.current = setTimeout(() => {
+                    spinFinishTimerRef.current = null;
+                    if (isSpinningRef.current && activeSpinIdRef.current === signal.spin_id) {
+                        playWheelLockChime(audioCtxRef.current, isMutedRef.current);
+                        finishSpinReveal(signal, namesSnapshot, true);
+                    }
+                }, duration + revealDelayMs + 120);
 
                 const animateFrame = (now: number) => {
                     const elapsed = now - startTime;
@@ -261,6 +333,10 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
                     }
 
                     spinRafRef.current = null;
+                    if (spinFinishTimerRef.current) {
+                        clearTimeout(spinFinishTimerRef.current);
+                        spinFinishTimerRef.current = null;
+                    }
                     rotationRef.current = finalRot;
                     setHighlightedSliceIdx(signal.primary_index);
                     renderLuckyDrawWheelCanvas(
@@ -273,32 +349,30 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
                     playWheelLockChime(audioCtxRef.current, isMutedRef.current);
 
                     revealTimerRef.current = setTimeout(() => {
-                        setWinnerRoundName(signal.round_name);
-                        setWinnerNames(signal.winner_names || []);
-                        setWinnerModalOpen(true);
-                        setOverridePoolNames(null);
-                        setIsSpinning(false);
-                        fireConfetti();
-                        playWheelCelebrationChime(
-                            audioCtxRef.current,
-                            winSoundRef.current,
-                            isMutedRef.current
-                        );
-                        loadStaticData();
-                    }, Math.max(0, signal.reveal_delay_ms ?? 500));
+                        revealTimerRef.current = null;
+                        finishSpinReveal(signal, namesSnapshot, true);
+                    }, revealDelayMs);
                 };
 
                 spinRafRef.current = requestAnimationFrame(animateFrame);
             }
         },
-        [wheelNames, fireConfetti, loadStaticData]
+        [fireConfetti, loadStaticData]
     );
 
     useEffect(() => {
-        loadStaticData();
+        handleLiveSignalRef.current = handleLiveSignal;
+    }, [handleLiveSignal]);
+
+    useEffect(() => {
+        loadStaticDataRef.current = loadStaticData;
+    }, [loadStaticData]);
+
+    useEffect(() => {
+        loadStaticDataRef.current();
         fetchLuckyDrawLiveSignal(scope).then((sig) => {
             if (sig && sig.status === 'revealed') {
-                handleLiveSignal(sig);
+                handleLiveSignalRef.current(sig);
             }
         });
 
@@ -308,22 +382,22 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
             bc = new BroadcastChannel(`ld_live_${scope}`);
             bc.onmessage = (ev) => {
                 if (ev.data?.type === 'spin_signal') {
-                    handleLiveSignal(ev.data.payload as LuckyDrawLiveSignal);
+                    handleLiveSignalRef.current(ev.data.payload as LuckyDrawLiveSignal);
                 } else if (ev.data?.type === 'refresh_data') {
-                    loadStaticData();
+                    loadStaticDataRef.current();
                 }
             };
         }
 
-        // 2. Cross-device Supabase Realtime Broadcast + DB Watch
+        // 2. Cross-device Supabase Realtime Broadcast + DB Watch (pinned stably per scope)
         const filterClause = scope === 'home' ? undefined : `project_id=eq.${scope}`;
         const rtChannel = supabase
             .channel(`ld_broadcast_${scope}`)
             .on('broadcast', { event: 'spin_signal' }, ({ payload }) => {
-                handleLiveSignal(payload as LuckyDrawLiveSignal);
+                handleLiveSignalRef.current(payload as LuckyDrawLiveSignal);
             })
             .on('broadcast', { event: 'refresh_data' }, () => {
-                loadStaticData();
+                loadStaticDataRef.current();
             })
             .on(
                 'postgres_changes',
@@ -337,9 +411,9 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
                     const toolName = (payload.new as any)?.tool_name || (payload.old as any)?.tool_name || '';
                     if (toolName.endsWith('live_signal')) {
                         const sig = (payload.new as any)?.current_state as LuckyDrawLiveSignal | undefined;
-                        if (sig) handleLiveSignal(sig);
+                        if (sig) handleLiveSignalRef.current(sig);
                     } else {
-                        loadStaticData();
+                        loadStaticDataRef.current();
                     }
                 }
             )
@@ -349,10 +423,11 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
             if (bc) bc.close();
             supabase.removeChannel(rtChannel);
             if (spinRafRef.current !== null) cancelAnimationFrame(spinRafRef.current);
+            if (spinFinishTimerRef.current) clearTimeout(spinFinishTimerRef.current);
             if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
             if (hideChromeTimerRef.current) clearTimeout(hideChromeTimerRef.current);
         };
-    }, [scope, loadStaticData, handleLiveSignal]);
+    }, [scope]);
 
     // Sync fullscreen & hover auto-hide utility bar
     useEffect(() => {
