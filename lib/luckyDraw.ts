@@ -751,32 +751,42 @@ export async function fetchLuckyDrawLiveSignal(scope: LuckyDrawScope): Promise<L
     return data.current_state as LuckyDrawLiveSignal;
 }
 
-export async function upsertLuckyDrawLiveSignal(
+const liveSignalQueues = new Map<string, Promise<void>>();
+
+export function upsertLuckyDrawLiveSignal(
     scope: LuckyDrawScope,
     signal: LuckyDrawLiveSignal
 ): Promise<void> {
     const meta = getScopeMeta(scope);
-    const baseQuery = supabase
-        .from('tool_states')
-        .select('id')
-        .eq('tool_name', meta.liveSignalTool);
+    const queueKey = meta.projectId || 'home';
+    const prev = liveSignalQueues.get(queueKey) || Promise.resolve();
+    const next = prev
+        .catch(() => { })
+        .then(async () => {
+            const baseQuery = supabase
+                .from('tool_states')
+                .select('id')
+                .eq('tool_name', meta.liveSignalTool);
 
-    const { data: rows } = await scopeProjectFilter(baseQuery, meta.projectId)
-        .order('updated_at', { ascending: false });
+            const { data: rows } = await scopeProjectFilter(baseQuery, meta.projectId)
+                .order('updated_at', { ascending: false });
 
-    const existing = rows?.[0];
-    if (existing?.id) {
-        await supabase
-            .from('tool_states')
-            .update({ current_state: signal, updated_at: new Date().toISOString() })
-            .eq('id', existing.id);
-    } else {
-        await supabase.from('tool_states').insert({
-            project_id: meta.projectId,
-            tool_name: meta.liveSignalTool,
-            current_state: signal,
+            const existing = rows?.[0];
+            if (existing?.id) {
+                await supabase
+                    .from('tool_states')
+                    .update({ current_state: signal, updated_at: new Date().toISOString() })
+                    .eq('id', existing.id);
+            } else {
+                await supabase.from('tool_states').insert({
+                    project_id: meta.projectId,
+                    tool_name: meta.liveSignalTool,
+                    current_state: signal,
+                });
+            }
         });
-    }
+    liveSignalQueues.set(queueKey, next);
+    return next;
 }
 
 export const LUCKY_DRAW_WHEEL_COLORS = [

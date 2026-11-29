@@ -56,6 +56,8 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
     const rotationRef = useRef<number>(0);
     const activeSpinIdRef = useRef<string | null>(null);
     const activeSpinExpectedEndRef = useRef<number>(0);
+    const dismissedSpinIdsRef = useRef<Set<string>>(new Set());
+    const lastIdleAtRef = useRef<number>(0);
     const isSpinningRef = useRef(false);
     const isMutedRef = useRef(isMuted);
     const wheelNamesRef = useRef<string[]>([]);
@@ -241,6 +243,9 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
                     clearTimeout(revealTimerRef.current);
                     revealTimerRef.current = null;
                 }
+                if (signal.spin_id) dismissedSpinIdsRef.current.add(signal.spin_id);
+                if (activeSpinIdRef.current) dismissedSpinIdsRef.current.add(activeSpinIdRef.current);
+                lastIdleAtRef.current = Math.max(lastIdleAtRef.current, signal.started_at || Date.now());
                 activeSpinIdRef.current = signal.spin_id || null;
                 activeSpinExpectedEndRef.current = 0;
                 setOverridePoolNames(null);
@@ -252,6 +257,12 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
             }
 
             if (signal.status === 'revealed') {
+                if (
+                    (signal.spin_id && dismissedSpinIdsRef.current.has(signal.spin_id)) ||
+                    (signal.started_at || 0) < lastIdleAtRef.current
+                ) {
+                    return;
+                }
                 // Reveal immediately unless our live local wheel spin is still mid-flight
                 const stillRunningOnTime =
                     isSpinningRef.current && Date.now() < activeSpinExpectedEndRef.current - 80;
@@ -265,8 +276,14 @@ export default function LuckyDrawDisplay({ scope, projectName }: LuckyDrawDispla
             }
 
             if (signal.status === 'spinning') {
-                // Ignore duplicate delivery of an already-started spin
-                if (activeSpinIdRef.current === signal.spin_id) return;
+                // Ignore stale or already-dismissed spins
+                if (
+                    activeSpinIdRef.current === signal.spin_id ||
+                    (signal.spin_id && dismissedSpinIdsRef.current.has(signal.spin_id)) ||
+                    (signal.started_at || 0) < lastIdleAtRef.current
+                ) {
+                    return;
+                }
                 // Ignore stale signals older than 20s on initial mount
                 if (Date.now() - (signal.started_at || 0) > 20000) return;
 
