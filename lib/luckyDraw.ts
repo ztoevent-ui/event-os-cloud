@@ -29,6 +29,9 @@ export type LuckyDrawEntry = {
     status: LuckyDrawEntryStatus;
     source: 'qr' | 'manual' | 'master_import';
     matched_master_name?: string | null;
+    flag_reason?: 'unlisted' | 'duplicate_name' | null;
+    duplicate_of?: string | null;
+    device_id?: string | null;
     won_prize: boolean;
     won_at?: string | null;
     won_round_id?: string | null;
@@ -248,6 +251,9 @@ export async function fetchLuckyDrawEntries(scope: LuckyDrawScope): Promise<Luck
                 status: st.status || 'approved',
                 source: st.source || 'manual',
                 matched_master_name: st.matched_master_name ?? null,
+                flag_reason: st.flag_reason ?? null,
+                duplicate_of: st.duplicate_of ?? null,
+                device_id: st.device_id ?? null,
                 won_prize: Boolean(st.won_prize),
                 won_at: st.won_at ?? null,
                 won_round_id: st.won_round_id ?? null,
@@ -299,6 +305,9 @@ export async function addLuckyDrawEntry(
         status?: LuckyDrawEntryStatus;
         source?: 'qr' | 'manual' | 'master_import';
         matched_master_name?: string | null;
+        flag_reason?: 'unlisted' | 'duplicate_name' | null;
+        duplicate_of?: string | null;
+        device_id?: string | null;
     } = {}
 ): Promise<LuckyDrawEntry> {
     const cleanName = name.replace(/\s+/g, ' ').trim();
@@ -312,6 +321,9 @@ export async function addLuckyDrawEntry(
         status: options.status || 'approved',
         source: options.source || 'manual',
         matched_master_name: options.matched_master_name ?? null,
+        flag_reason: options.flag_reason ?? null,
+        duplicate_of: options.duplicate_of ?? null,
+        device_id: options.device_id ?? null,
         won_prize: false,
         won_at: null,
         won_round_id: null,
@@ -405,9 +417,10 @@ export async function clearLuckyDrawEntries(scope: LuckyDrawScope): Promise<void
 
 export async function submitPublicQrCheckIn(
     scope: LuckyDrawScope,
-    rawFullName: string
+    rawFullName: string,
+    deviceId?: string | null
 ): Promise<{
-    outcome: 'approved' | 'pending' | 'duplicate';
+    outcome: 'approved' | 'pending' | 'duplicate_pending' | 'device_locked';
     entry?: LuckyDrawEntry;
     existingStatus?: LuckyDrawEntryStatus;
     matchedMasterName?: string | null;
@@ -421,16 +434,38 @@ export async function submitPublicQrCheckIn(
         fetchLuckyDrawEntries(scope),
     ]);
 
+    const activeEntries = entries.filter((e) => e.status === 'approved' || e.status === 'pending');
+
     if (config.rule_prevent_duplicate_qr) {
-        const existing = entries.find(
-            (e) => e.normalized_name === norm && (e.status === 'approved' || e.status === 'pending')
-        );
-        if (existing) {
+        // 1. Block same device from submitting a second time
+        if (deviceId) {
+            const onSameDevice = activeEntries.find((e) => e.device_id === deviceId);
+            if (onSameDevice) {
+                return {
+                    outcome: 'device_locked',
+                    entry: onSameDevice,
+                    existingStatus: onSameDevice.status,
+                    matchedMasterName: onSameDevice.matched_master_name,
+                };
+            }
+        }
+
+        // 2. If another phone submits a matching/duplicate name, pull it to Filter for organizer review!
+        const duplicateHit = activeEntries.find((e) => e.normalized_name === norm);
+        if (duplicateHit) {
+            const entry = await addLuckyDrawEntry(scope, cleanName, {
+                status: 'pending',
+                source: 'qr',
+                matched_master_name: null,
+                flag_reason: 'duplicate_name',
+                duplicate_of: duplicateHit.name,
+                device_id: deviceId || null,
+            });
             return {
-                outcome: 'duplicate',
-                entry: existing,
-                existingStatus: existing.status,
-                matchedMasterName: existing.matched_master_name,
+                outcome: 'duplicate_pending',
+                entry,
+                existingStatus: 'pending',
+                matchedMasterName: duplicateHit.name,
             };
         }
     }
@@ -442,6 +477,8 @@ export async function submitPublicQrCheckIn(
                 status: 'approved',
                 source: 'qr',
                 matched_master_name: match,
+                flag_reason: null,
+                device_id: deviceId || null,
             });
             return { outcome: 'approved', entry, matchedMasterName: match };
         }
@@ -449,6 +486,8 @@ export async function submitPublicQrCheckIn(
             status: 'pending',
             source: 'qr',
             matched_master_name: null,
+            flag_reason: 'unlisted',
+            device_id: deviceId || null,
         });
         return { outcome: 'pending', entry, matchedMasterName: null };
     }
@@ -458,6 +497,8 @@ export async function submitPublicQrCheckIn(
         status: 'approved',
         source: 'qr',
         matched_master_name: null,
+        flag_reason: null,
+        device_id: deviceId || null,
     });
     return { outcome: 'approved', entry, matchedMasterName: null };
 }

@@ -142,6 +142,26 @@ export default function LuckyDrawEngine({
         [entries]
     );
 
+    // Pull out any duplicate / same normalized names currently inside the Wheel
+    const duplicateWheelGroups = useMemo(() => {
+        const grouped = new Map<string, LuckyDrawEntry[]>();
+        for (const e of wheelEntries) {
+            const arr = grouped.get(e.normalized_name) || [];
+            arr.push(e);
+            grouped.set(e.normalized_name, arr);
+        }
+        return Array.from(grouped.entries())
+            .filter(([, arr]) => arr.length > 1)
+            .map(([norm, items]) => ({ norm, items }));
+    }, [wheelEntries]);
+
+    const duplicateWheelExtraCount = useMemo(
+        () => duplicateWheelGroups.reduce((sum, g) => sum + g.items.length - 1, 0),
+        [duplicateWheelGroups]
+    );
+
+    const filterBadgeCount = pendingEntries.length + duplicateWheelExtraCount;
+
     const masterList = useMemo(() => config.master_list || [], [config.master_list]);
 
     const filteredWheelEntries = useMemo(() => {
@@ -1004,7 +1024,7 @@ export default function LuckyDrawEngine({
                     <span>In Wheel</span>
                 </button>
 
-                {pendingEntries.length > 0 && (
+                {filterBadgeCount > 0 && (
                     <button
                         type="button"
                         onClick={() => {
@@ -1013,8 +1033,8 @@ export default function LuckyDrawEngine({
                         }}
                         className="flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-emerald-950 px-3.5 py-2 rounded-full shadow-lg text-xs font-black animate-pulse transition"
                     >
-                        <i className="fa-solid fa-user-clock" />
-                        {pendingEntries.length} Pending Approve
+                        <i className="fa-solid fa-filter" />
+                        {filterBadgeCount} Filter Review
                     </button>
                 )}
             </div>
@@ -1115,12 +1135,12 @@ export default function LuckyDrawEngine({
                                 className={`py-1.5 rounded-lg text-[11px] font-black transition relative ${
                                     leftTab === 'pending'
                                         ? 'bg-amber-500 text-emerald-950 shadow-xs'
-                                        : pendingEntries.length > 0
+                                        : filterBadgeCount > 0
                                           ? 'text-amber-700 bg-amber-100 hover:bg-amber-200'
                                           : 'text-emerald-950/70 hover:text-emerald-950'
                                 }`}
                             >
-                                Filter ({pendingEntries.length})
+                                Filter ({filterBadgeCount})
                             </button>
                             <button
                                 type="button"
@@ -1236,55 +1256,131 @@ export default function LuckyDrawEngine({
                                     </button>
                                 )}
 
-                                <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
-                                    {filteredPendingEntries.length === 0 ? (
+                                <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+                                    {/* Same Names Already in Wheel (Pulled Out to Filter) */}
+                                    {duplicateWheelGroups.length > 0 && (
+                                        <div className="bg-rose-50 border border-rose-300 rounded-xl p-2 space-y-1.5">
+                                            <div className="flex items-center justify-between text-[11px] font-black text-rose-900">
+                                                <span>
+                                                    <i className="fa-solid fa-copy mr-1" />
+                                                    Same Name in Wheel ({duplicateWheelGroups.length})
+                                                </span>
+                                            </div>
+                                            {duplicateWheelGroups.map((grp) => (
+                                                <div
+                                                    key={grp.norm}
+                                                    className="bg-white rounded-lg p-2 border border-rose-200 space-y-1"
+                                                >
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <span className="text-xs font-black text-gray-900 truncate">
+                                                            {grp.items[0]?.name} ({grp.items.length}×)
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={async () => {
+                                                                for (const extra of grp.items.slice(1)) {
+                                                                    await deleteLuckyDrawEntry(extra.id);
+                                                                }
+                                                                await refreshData(true);
+                                                            }}
+                                                            className="bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold px-2 py-0.5 rounded shrink-0"
+                                                        >
+                                                            Keep 1st Only
+                                                        </button>
+                                                    </div>
+                                                    {grp.items.map((item, idx) => (
+                                                        <div
+                                                            key={item.id}
+                                                            className="flex items-center justify-between text-[10px] text-gray-600 pl-1"
+                                                        >
+                                                            <span>
+                                                                #{idx + 1} • {item.source.toUpperCase()} • {new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                            </span>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleRemoveWheelGuest(item)}
+                                                                className="text-rose-600 hover:underline font-bold"
+                                                            >
+                                                                Remove
+                                                            </button>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    {filteredPendingEntries.length === 0 && duplicateWheelGroups.length === 0 ? (
                                         <div className="text-center text-xs text-gray-400 py-8 px-2">
-                                            No unmatched QR guests waiting for approval.
+                                            No pending or duplicate names to review.
                                         </div>
                                     ) : (
-                                        filteredPendingEntries.map((p) => (
-                                            <div
-                                                key={p.id}
-                                                className="bg-amber-50/70 p-2 rounded-xl border border-amber-300/70 space-y-1.5 shadow-xs"
-                                            >
-                                                <div className="flex items-start justify-between gap-2">
-                                                    <div className="min-w-0">
-                                                        <div className="text-xs font-bold text-gray-900 truncate">{p.name}</div>
-                                                        <div className="text-[10px] text-amber-800 font-medium">
-                                                            Unlisted QR • {new Date(p.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                        filteredPendingEntries.map((p) => {
+                                            const isDup = p.flag_reason === 'duplicate_name';
+                                            return (
+                                                <div
+                                                    key={p.id}
+                                                    className={`p-2 rounded-xl border space-y-1.5 shadow-xs ${
+                                                        isDup
+                                                            ? 'bg-rose-50/85 border-rose-300'
+                                                            : 'bg-amber-50/70 border-amber-300/70'
+                                                    }`}
+                                                >
+                                                    <div className="flex items-start justify-between gap-2">
+                                                        <div className="min-w-0">
+                                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                                <span className="text-xs font-bold text-gray-900 truncate">{p.name}</span>
+                                                                {isDup ? (
+                                                                    <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-rose-600 text-white uppercase">
+                                                                        Duplicate Name
+                                                                    </span>
+                                                                ) : (
+                                                                    <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-amber-400 text-emerald-950 uppercase">
+                                                                        Unlisted QR
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <div className="text-[10px] text-gray-600 font-medium mt-0.5">
+                                                                {isDup && p.duplicate_of
+                                                                    ? `Same as existing "${p.duplicate_of}" • `
+                                                                    : 'QR Check-In • '}
+                                                                {new Date(p.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                            </div>
                                                         </div>
                                                     </div>
+                                                    <div className="flex items-center gap-1">
+                                                        <button
+                                                            type="button"
+                                                            disabled={busyRowId === p.id}
+                                                            onClick={() => handleApprovePending(p, false)}
+                                                            className="flex-1 bg-emerald-700 hover:bg-emerald-600 text-white text-[10px] font-black py-1 rounded-md transition"
+                                                        >
+                                                            ✓ Approve
+                                                        </button>
+                                                        {!isDup && (
+                                                            <button
+                                                                type="button"
+                                                                disabled={busyRowId === p.id}
+                                                                onClick={() => handleApprovePending(p, true)}
+                                                                title="Approve and also save into Master List"
+                                                                className="bg-amber-200 hover:bg-amber-300 text-amber-950 text-[10px] font-bold px-2 py-1 rounded-md transition"
+                                                            >
+                                                                ★ +List
+                                                            </button>
+                                                        )}
+                                                        <button
+                                                            type="button"
+                                                            disabled={busyRowId === p.id}
+                                                            onClick={() => handleRejectPending(p)}
+                                                            title="Reject"
+                                                            className="bg-rose-100 hover:bg-rose-200 text-rose-700 text-[10px] font-bold px-2 py-1 rounded-md transition"
+                                                        >
+                                                            ✕
+                                                        </button>
+                                                    </div>
                                                 </div>
-                                                <div className="flex items-center gap-1">
-                                                    <button
-                                                        type="button"
-                                                        disabled={busyRowId === p.id}
-                                                        onClick={() => handleApprovePending(p, false)}
-                                                        className="flex-1 bg-emerald-700 hover:bg-emerald-600 text-white text-[10px] font-black py-1 rounded-md transition"
-                                                    >
-                                                        ✓ Approve
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        disabled={busyRowId === p.id}
-                                                        onClick={() => handleApprovePending(p, true)}
-                                                        title="Approve and also save into Master List"
-                                                        className="bg-amber-200 hover:bg-amber-300 text-amber-950 text-[10px] font-bold px-2 py-1 rounded-md transition"
-                                                    >
-                                                        ★ +List
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        disabled={busyRowId === p.id}
-                                                        onClick={() => handleRejectPending(p)}
-                                                        title="Reject"
-                                                        className="bg-rose-100 hover:bg-rose-200 text-rose-700 text-[10px] font-bold px-2 py-1 rounded-md transition"
-                                                    >
-                                                        ✕
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        ))
+                                            );
+                                        })
                                     )}
                                 </div>
                             </>
@@ -1669,8 +1765,10 @@ export default function LuckyDrawEngine({
                                 className="mt-0.5 rounded accent-emerald-700 w-4 h-4 shrink-0"
                             />
                             <div>
-                                <div className="text-xs font-bold text-gray-900">Block Duplicate QR Scan</div>
-                                <div className="text-[10px] text-gray-500">Prevents same full name from scanning QR multiple times.</div>
+                                <div className="text-xs font-bold text-gray-900">1 Submit Per Phone &amp; Filter Same Names</div>
+                                <div className="text-[10px] text-gray-500">
+                                    Blocks a guest&apos;s phone from filling a second time; if another device submits the same name, pulls it into Filter for approval.
+                                </div>
                             </div>
                         </label>
 
