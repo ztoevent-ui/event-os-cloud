@@ -54,10 +54,17 @@ export type LuckyDrawRound = {
     created_at: string;
 };
 
+export const SKA_POSTER_BG = 'url(/assets/ska-fun-fitness-poster.jpg)';
 export const SECRET_GARDEN_BG = 'url(/assets/smds-secret-garden-bg.jpg)';
 export const EMERALD_VELVET_BG = 'radial-gradient(circle at 50% 35%, #0f766e 0%, #064e3b 52%, #022c22 100%)';
 export const MIDNIGHT_GOLD_BG = 'radial-gradient(circle at 50% 35%, #312e81 0%, #0f172a 58%, #020617 100%)';
 export const CLASSIC_GRADIENT_BG = 'url(https://img.freepik.com/free-vector/gradient-lucky-draw-background_23-2150063963.jpg)';
+
+export function extractBgUrl(bg?: string | null): string | null {
+    if (!bg) return null;
+    const match = bg.trim().match(/^url\((["']?)(.*?)\1\)$/i);
+    return match?.[2] || null;
+}
 
 export function defaultLuckyDrawConfig(scope: LuckyDrawScope, projectName?: string): LuckyDrawConfig {
     const isHome = scope === 'home';
@@ -87,6 +94,7 @@ export function getScopeMeta(scope: LuckyDrawScope) {
             configTool: 'lucky_draw_home_config',
             entryTool: 'lucky_draw_home_entry',
             roundTool: 'lucky_draw_home_round',
+            liveSignalTool: 'lucky_draw_home_live_signal',
         };
     }
     return {
@@ -94,6 +102,7 @@ export function getScopeMeta(scope: LuckyDrawScope) {
         configTool: 'lucky_draw_config',
         entryTool: 'lucky_draw_entry',
         roundTool: 'lucky_draw_round',
+        liveSignalTool: 'lucky_draw_live_signal',
     };
 }
 
@@ -706,4 +715,272 @@ export async function uploadLuckyDrawBackground(file: File, scope: LuckyDrawScop
 
     if (fallbackDataUrl) return `url(${fallbackDataUrl})`;
     throw new Error('Could not process background image.');
+}
+
+// =============================================================================
+// LIVE CONTROL <-> STAGE DISPLAY SYNC & SHARED WHEEL CANVAS / AUDIO HELPERS
+// =============================================================================
+
+export type LuckyDrawLiveSignal = {
+    spin_id: string;
+    pool_names: string[];
+    primary_index: number;
+    winner_names: string[];
+    round_name: string;
+    start_rot: number;
+    final_rot: number;
+    duration_ms: number;
+    reveal_delay_ms: number;
+    started_at: number;
+    status: 'spinning' | 'revealed' | 'idle';
+};
+
+export async function fetchLuckyDrawLiveSignal(scope: LuckyDrawScope): Promise<LuckyDrawLiveSignal | null> {
+    const meta = getScopeMeta(scope);
+    const baseQuery = supabase
+        .from('tool_states')
+        .select('current_state')
+        .eq('tool_name', meta.liveSignalTool);
+
+    const { data, error } = await scopeProjectFilter(baseQuery, meta.projectId)
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+    if (error || !data?.current_state) return null;
+    return data.current_state as LuckyDrawLiveSignal;
+}
+
+export async function upsertLuckyDrawLiveSignal(
+    scope: LuckyDrawScope,
+    signal: LuckyDrawLiveSignal
+): Promise<void> {
+    const meta = getScopeMeta(scope);
+    const baseQuery = supabase
+        .from('tool_states')
+        .select('id')
+        .eq('tool_name', meta.liveSignalTool);
+
+    const { data: rows } = await scopeProjectFilter(baseQuery, meta.projectId)
+        .order('updated_at', { ascending: false });
+
+    const existing = rows?.[0];
+    if (existing?.id) {
+        await supabase
+            .from('tool_states')
+            .update({ current_state: signal, updated_at: new Date().toISOString() })
+            .eq('id', existing.id);
+    } else {
+        await supabase.from('tool_states').insert({
+            project_id: meta.projectId,
+            tool_name: meta.liveSignalTool,
+            current_state: signal,
+        });
+    }
+}
+
+export const LUCKY_DRAW_WHEEL_COLORS = [
+    '#1f4e3d', // Deep Emerald
+    '#b8862d', // Antique Gold
+    '#a94c5c', // English Rose
+    '#356859', // Royal Sage
+    '#6e4560', // Plum Blossom
+    '#8c6d3f', // Warm Bronze
+    '#255d63', // Peacock Teal
+    '#8b5446', // Terracotta Mauve
+];
+
+export function normWheelDeg(deg: number): number {
+    return ((deg % 360) + 360) % 360;
+}
+
+/**
+ * Shared high-DPI Retina wheel canvas renderer for both Operator Control and Stage Display.
+ */
+export function renderLuckyDrawWheelCanvas(
+    canvas: HTMLCanvasElement | null,
+    container: HTMLElement | null,
+    items: string[],
+    rotDeg: number,
+    sliceHighlight: number | null
+): void {
+    if (!canvas || !container) return;
+
+    const sizeCss = Math.max(260, Math.floor(container.clientWidth));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (canvas.width !== sizeCss * dpr || canvas.height !== sizeCss * dpr) {
+        canvas.width = sizeCss * dpr;
+        canvas.height = sizeCss * dpr;
+        canvas.style.width = `${sizeCss}px`;
+        canvas.style.height = `${sizeCss}px`;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, sizeCss, sizeCss);
+
+    const cx = sizeCss / 2;
+    const cy = sizeCss / 2;
+    const outerR = sizeCss / 2 - 4;
+    const hubR = Math.max(24, sizeCss * 0.065);
+
+    const safeItems = items.length > 0 ? items : ['READY', 'TO', 'SPIN'];
+    const total = safeItems.length;
+    const stepRad = (Math.PI * 2) / total;
+    const rotRad = (rotDeg * Math.PI) / 180;
+
+    const baseFont =
+        total > 80 ? 8 : total > 50 ? 10 : total > 35 ? 11.5 : total > 20 ? 13 : 15;
+    const fontScale = sizeCss > 620 ? 1.15 : 1;
+    const fontSize = Math.round(baseFont * fontScale * 10) / 10;
+
+    for (let i = 0; i < total; i++) {
+        const startA = rotRad + i * stepRad - Math.PI / 2;
+        const endA = startA + stepRad;
+        const midA = startA + stepRad / 2;
+        const isLit = sliceHighlight === i;
+
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, outerR, startA, endA);
+        ctx.closePath();
+
+        ctx.fillStyle = isLit
+            ? '#f59e0b'
+            : LUCKY_DRAW_WHEEL_COLORS[i % LUCKY_DRAW_WHEEL_COLORS.length];
+        ctx.fill();
+
+        ctx.lineWidth = isLit ? 2.5 : 1.25;
+        ctx.strokeStyle = isLit ? '#ffffff' : 'rgba(255, 248, 232, 0.85)';
+        ctx.stroke();
+
+        const rawName = safeItems[i];
+        const innerSafeR = total > 40 ? Math.max(hubR + 30, outerR * 0.36) : hubR + 18;
+        const maxLabelPx = Math.max(60, outerR - 14 - innerSafeR);
+
+        ctx.save();
+        ctx.translate(cx, cy);
+
+        const normMid = ((midA % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+        const onLeftHalf = normMid > Math.PI / 2 && normMid < (Math.PI * 3) / 2;
+
+        ctx.font = `700 ${fontSize}px Inter, system-ui, -apple-system, sans-serif`;
+        ctx.textBaseline = 'middle';
+
+        let label = rawName;
+        if (ctx.measureText(label).width > maxLabelPx) {
+            while (label.length > 3 && ctx.measureText(label + '…').width > maxLabelPx) {
+                label = label.slice(0, -1);
+            }
+            label = label.trimEnd() + '…';
+        }
+
+        if (onLeftHalf) {
+            ctx.rotate(midA + Math.PI);
+            ctx.textAlign = 'left';
+            ctx.lineWidth = 2.5;
+            ctx.strokeStyle = isLit ? 'rgba(120, 53, 15, 0.85)' : 'rgba(10, 20, 15, 0.72)';
+            ctx.strokeText(label, -(outerR - 14), 0);
+            ctx.fillStyle = isLit ? '#1c1917' : '#fffaf0';
+            ctx.fillText(label, -(outerR - 14), 0);
+        } else {
+            ctx.rotate(midA);
+            ctx.textAlign = 'right';
+            ctx.lineWidth = 2.5;
+            ctx.strokeStyle = isLit ? 'rgba(120, 53, 15, 0.85)' : 'rgba(10, 20, 15, 0.72)';
+            ctx.strokeText(label, outerR - 14, 0);
+            ctx.fillStyle = isLit ? '#1c1917' : '#fffaf0';
+            ctx.fillText(label, outerR - 14, 0);
+        }
+        ctx.restore();
+    }
+
+    // Golden circumference pegs
+    for (let i = 0; i < total; i++) {
+        const pegA = rotRad + i * stepRad - Math.PI / 2;
+        const px = cx + Math.cos(pegA) * (outerR - 4);
+        const py = cy + Math.sin(pegA) * (outerR - 4);
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(2, Math.min(3.5, 160 / total)), 0, Math.PI * 2);
+        ctx.fillStyle = '#fde68a';
+        ctx.fill();
+    }
+
+    ctx.restore();
+}
+
+export function playWheelPegTick(audioCtx: AudioContext | null, isMuted: boolean, slowFactor = 0.5): void {
+    if (isMuted || !audioCtx || audioCtx.state !== 'running') return;
+    try {
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(920 + slowFactor * 360, now);
+        osc.frequency.exponentialRampToValueAtTime(220, now + 0.028);
+        const vol = Math.min(0.32, 0.14 + slowFactor * 0.16);
+        gain.gain.setValueAtTime(vol, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.035);
+    } catch {
+        // ignore audio glitch
+    }
+}
+
+export function playWheelLockChime(audioCtx: AudioContext | null, isMuted: boolean): void {
+    if (isMuted || !audioCtx || audioCtx.state !== 'running') return;
+    try {
+        const now = audioCtx.currentTime;
+        [523.25, 659.25, 783.99].forEach((freq, i) => {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now + i * 0.06);
+            gain.gain.setValueAtTime(0.18, now + i * 0.06);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.06 + 0.35);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(now + i * 0.06);
+            osc.stop(now + i * 0.06 + 0.38);
+        });
+    } catch {
+        // ignore
+    }
+}
+
+export function playWheelCelebrationChime(
+    audioCtx: AudioContext | null,
+    winSoundEl: HTMLAudioElement | null,
+    isMuted: boolean
+): void {
+    if (isMuted) return;
+    if (winSoundEl) {
+        winSoundEl.currentTime = 0;
+        winSoundEl.play().catch(() => { });
+    }
+    if (!audioCtx || audioCtx.state !== 'running') return;
+    try {
+        const now = audioCtx.currentTime;
+        [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'triangle';
+            const t = now + idx * 0.09;
+            osc.frequency.setValueAtTime(freq, t);
+            gain.gain.setValueAtTime(0.2, t);
+            gain.gain.exponentialRampToValueAtTime(0.001, t + 0.65);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(t);
+            osc.stop(t + 0.7);
+        });
+    } catch {
+        // ignore
+    }
 }

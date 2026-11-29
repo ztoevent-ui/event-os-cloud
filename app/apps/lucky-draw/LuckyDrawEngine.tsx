@@ -12,41 +12,34 @@ import {
     EMERALD_VELVET_BG,
     LuckyDrawConfig,
     LuckyDrawEntry,
+    LuckyDrawLiveSignal,
     LuckyDrawRound,
     LuckyDrawScope,
     MIDNIGHT_GOLD_BG,
     SECRET_GARDEN_BG,
+    SKA_POSTER_BG,
     addLuckyDrawEntry,
     clearLuckyDrawEntries,
     defaultLuckyDrawConfig,
     deleteLuckyDrawEntry,
     fetchLuckyDrawBundle,
     importMasterNamesToWheel,
+    normWheelDeg,
     normalizeGuestName,
     parseMasterRosterText,
+    playWheelCelebrationChime,
+    playWheelLockChime,
+    playWheelPegTick,
     recordSpinRoundAndMarkWinners,
+    renderLuckyDrawWheelCanvas,
     resetAllRoundsAndWinners,
     undoWholeRound,
     undoWinnerInRound,
     updateLuckyDrawEntry,
     uploadLuckyDrawBackground,
     upsertLuckyDrawConfig,
+    upsertLuckyDrawLiveSignal,
 } from '@/lib/luckyDraw';
-
-const WHEEL_COLORS = [
-    '#1f4e3d', // Deep Emerald
-    '#b8862d', // Antique Gold
-    '#a94c5c', // English Rose
-    '#356859', // Royal Sage
-    '#6e4560', // Plum Blossom
-    '#8c6d3f', // Warm Bronze
-    '#255d63', // Peacock Teal
-    '#8b5446', // Terracotta Mauve
-];
-
-function normDeg(deg: number): number {
-    return ((deg % 360) + 360) % 360;
-}
 
 type LuckyDrawEngineProps = {
     scope: LuckyDrawScope;
@@ -116,6 +109,9 @@ export default function LuckyDrawEngine({
     const pendingLocalSaveAtRef = useRef<number>(0);
     const debouncedSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const debouncedPatchRef = useRef<Partial<LuckyDrawConfig>>({});
+    const broadcastChannelRef = useRef<BroadcastChannel | null>(null);
+    const rtBroadcastChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+    const activeLiveSignalRef = useRef<LuckyDrawLiveSignal | null>(null);
 
     const isMutedRef = useRef(isMuted);
     useEffect(() => {
@@ -226,6 +222,13 @@ export default function LuckyDrawEngine({
         const channelName = `lucky-draw:${scope}`;
         const filterClause = scope === 'home' ? undefined : `project_id=eq.${scope}`;
 
+        if (typeof BroadcastChannel !== 'undefined') {
+            broadcastChannelRef.current = new BroadcastChannel(`ld_live_${scope}`);
+        }
+
+        const rtLive = supabase.channel(`ld_broadcast_${scope}`).subscribe();
+        rtBroadcastChannelRef.current = rtLive;
+
         const channel = supabase
             .channel(channelName)
             .on(
@@ -245,12 +248,55 @@ export default function LuckyDrawEngine({
             });
 
         return () => {
+            broadcastChannelRef.current?.close();
+            broadcastChannelRef.current = null;
+            supabase.removeChannel(rtLive);
+            rtBroadcastChannelRef.current = null;
             supabase.removeChannel(channel);
             if (spinRafRef.current !== null) cancelAnimationFrame(spinRafRef.current);
             if (postStopTimerRef.current) clearTimeout(postStopTimerRef.current);
             if (debouncedSaveTimerRef.current) clearTimeout(debouncedSaveTimerRef.current);
         };
     }, [scope, refreshData]);
+
+    const broadcastRefresh = useCallback(() => {
+        broadcastChannelRef.current?.postMessage({ type: 'refresh_data' });
+        rtBroadcastChannelRef.current
+            ?.send({ type: 'broadcast', event: 'refresh_data', payload: {} })
+            .catch(() => { });
+    }, []);
+
+    const emitLiveSignal = useCallback(
+        (signal: LuckyDrawLiveSignal) => {
+            activeLiveSignalRef.current = signal;
+            broadcastChannelRef.current?.postMessage({ type: 'spin_signal', payload: signal });
+            rtBroadcastChannelRef.current
+                ?.send({ type: 'broadcast', event: 'spin_signal', payload: signal })
+                .catch(() => { });
+            upsertLuckyDrawLiveSignal(scope, signal).catch((err) => {
+                console.warn('Stage live signal sync warning:', err);
+            });
+        },
+        [scope]
+    );
+
+    const emitIdleSignal = useCallback(() => {
+        const idleSignal: LuckyDrawLiveSignal = {
+            spin_id: activeLiveSignalRef.current?.spin_id || `idle-${Date.now()}`,
+            pool_names: [],
+            primary_index: 0,
+            winner_names: [],
+            round_name: '',
+            start_rot: rotationRef.current,
+            final_rot: rotationRef.current,
+            duration_ms: 0,
+            reveal_delay_ms: 0,
+            started_at: Date.now(),
+            status: 'idle',
+        };
+        emitLiveSignal(idleSignal);
+        broadcastRefresh();
+    }, [emitLiveSignal, broadcastRefresh]);
 
     // Sync browser fullscreen state
     useEffect(() => {
@@ -277,6 +323,7 @@ export default function LuckyDrawEngine({
         setConfig((prev) => ({ ...prev, ...patch }));
         try {
             await upsertLuckyDrawConfig(scope, patch, projectName);
+            broadcastRefresh();
         } catch (err: any) {
             Swal.fire('Save Error', err?.message || 'Could not update Lucky Draw settings.', 'error');
         }
@@ -294,6 +341,7 @@ export default function LuckyDrawEngine({
             try {
                 pendingLocalSaveAtRef.current = Date.now();
                 await upsertLuckyDrawConfig(scope, payload, projectName);
+                broadcastRefresh();
             } catch (err: any) {
                 Swal.fire('Save Error', err?.message || 'Could not save Lucky Draw settings.', 'error');
             }
@@ -315,193 +363,31 @@ export default function LuckyDrawEngine({
     };
 
     const playPegTick = useCallback((slowFactor = 0.5) => {
-        if (isMutedRef.current) return;
-        const ctx = audioCtxRef.current;
-        if (!ctx || ctx.state !== 'running') return;
-        try {
-            const now = ctx.currentTime;
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = 'triangle';
-            osc.frequency.setValueAtTime(920 + slowFactor * 360, now);
-            osc.frequency.exponentialRampToValueAtTime(220, now + 0.028);
-
-            const vol = Math.min(0.32, 0.14 + slowFactor * 0.16);
-            gain.gain.setValueAtTime(vol, now);
-            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
-
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start(now);
-            osc.stop(now + 0.035);
-        } catch {
-            // ignore audio error
-        }
+        playWheelPegTick(audioCtxRef.current, isMutedRef.current, slowFactor);
     }, []);
 
     const playLockChime = useCallback(() => {
-        if (isMutedRef.current) return;
-        const ctx = audioCtxRef.current;
-        if (!ctx || ctx.state !== 'running') return;
-        try {
-            const now = ctx.currentTime;
-            [523.25, 659.25, 783.99].forEach((freq, i) => {
-                const osc = ctx.createOscillator();
-                const gain = ctx.createGain();
-                osc.type = 'sine';
-                osc.frequency.setValueAtTime(freq, now + i * 0.06);
-                gain.gain.setValueAtTime(0.18, now + i * 0.06);
-                gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.06 + 0.35);
-                osc.connect(gain);
-                gain.connect(ctx.destination);
-                osc.start(now + i * 0.06);
-                osc.stop(now + i * 0.06 + 0.38);
-            });
-        } catch {
-            // ignore
-        }
+        playWheelLockChime(audioCtxRef.current, isMutedRef.current);
     }, []);
 
     const playCelebrationFanfare = useCallback(() => {
-        if (isMutedRef.current) return;
-        if (winSoundRef.current) {
-            winSoundRef.current.currentTime = 0;
-            winSoundRef.current.play().catch(() => { });
-        }
-        const ctx = audioCtxRef.current;
-        if (!ctx || ctx.state !== 'running') return;
-        try {
-            const now = ctx.currentTime;
-            [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
-                const osc = ctx.createOscillator();
-                const gain = ctx.createGain();
-                osc.type = 'triangle';
-                const t = now + idx * 0.09;
-                osc.frequency.setValueAtTime(freq, t);
-                gain.gain.setValueAtTime(0.2, t);
-                gain.gain.exponentialRampToValueAtTime(0.001, t + 0.65);
-                osc.connect(gain);
-                gain.connect(ctx.destination);
-                osc.start(t);
-                osc.stop(t + 0.7);
-            });
-        } catch {
-            // ignore
-        }
+        playWheelCelebrationChime(audioCtxRef.current, winSoundRef.current, isMutedRef.current);
     }, []);
 
-    // Custom high-DPI Canvas Wheel Renderer
+    // Custom high-DPI Canvas Wheel Renderer (shared with Stage Display)
     const drawWheelCanvas = useCallback(
         (rotDeg: number, sliceHighlight: number | null = highlightedSliceIdx) => {
-            const canvas = wheelCanvasRef.current;
-            const container = wheelContainerRef.current;
-            if (!canvas || !container) return;
-
-            const sizeCss = Math.max(260, Math.floor(container.clientWidth));
-            const dpr = Math.min(window.devicePixelRatio || 1, 2);
-            if (canvas.width !== sizeCss * dpr || canvas.height !== sizeCss * dpr) {
-                canvas.width = sizeCss * dpr;
-                canvas.height = sizeCss * dpr;
-                canvas.style.width = `${sizeCss}px`;
-                canvas.style.height = `${sizeCss}px`;
-            }
-
-            const ctx = canvas.getContext('2d');
-            if (!ctx) return;
-            ctx.save();
-            ctx.scale(dpr, dpr);
-            ctx.clearRect(0, 0, sizeCss, sizeCss);
-
-            const cx = sizeCss / 2;
-            const cy = sizeCss / 2;
-            const outerR = sizeCss / 2 - 4;
-            const hubR = Math.max(24, sizeCss * 0.065);
-
             const items =
                 wheelEntries.length > 0
                     ? wheelEntries.map((p) => p.name)
                     : ['SCAN QR', 'OR', 'ADD GUESTS', 'TO', 'START'];
-
-            const total = items.length;
-            const stepRad = (Math.PI * 2) / total;
-            const rotRad = (rotDeg * Math.PI) / 180;
-
-            const fontSize =
-                total > 80 ? 8 : total > 50 ? 10 : total > 35 ? 11.5 : total > 20 ? 13 : 15;
-
-            for (let i = 0; i < total; i++) {
-                const startA = rotRad + i * stepRad - Math.PI / 2;
-                const endA = startA + stepRad;
-                const midA = startA + stepRad / 2;
-                const isLit = sliceHighlight === i;
-
-                ctx.beginPath();
-                ctx.moveTo(cx, cy);
-                ctx.arc(cx, cy, outerR, startA, endA);
-                ctx.closePath();
-
-                ctx.fillStyle = isLit
-                    ? '#f59e0b'
-                    : WHEEL_COLORS[i % WHEEL_COLORS.length];
-                ctx.fill();
-
-                ctx.lineWidth = isLit ? 2.5 : 1.25;
-                ctx.strokeStyle = isLit ? '#ffffff' : 'rgba(255, 248, 232, 0.85)';
-                ctx.stroke();
-
-                const rawName = items[i];
-                const innerSafeR = total > 40 ? Math.max(hubR + 30, outerR * 0.36) : hubR + 18;
-                const maxLabelPx = Math.max(60, outerR - 14 - innerSafeR);
-
-                ctx.save();
-                ctx.translate(cx, cy);
-
-                const normMid = ((midA % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-                const onLeftHalf = normMid > Math.PI / 2 && normMid < (Math.PI * 3) / 2;
-
-                ctx.font = `700 ${fontSize}px Inter, system-ui, -apple-system, sans-serif`;
-                ctx.textBaseline = 'middle';
-
-                let label = rawName;
-                if (ctx.measureText(label).width > maxLabelPx) {
-                    while (label.length > 3 && ctx.measureText(label + '…').width > maxLabelPx) {
-                        label = label.slice(0, -1);
-                    }
-                    label = label.trimEnd() + '…';
-                }
-
-                if (onLeftHalf) {
-                    ctx.rotate(midA + Math.PI);
-                    ctx.textAlign = 'left';
-                    ctx.lineWidth = 2.5;
-                    ctx.strokeStyle = isLit ? 'rgba(120, 53, 15, 0.85)' : 'rgba(10, 20, 15, 0.72)';
-                    ctx.strokeText(label, -(outerR - 14), 0);
-                    ctx.fillStyle = isLit ? '#1c1917' : '#fffaf0';
-                    ctx.fillText(label, -(outerR - 14), 0);
-                } else {
-                    ctx.rotate(midA);
-                    ctx.textAlign = 'right';
-                    ctx.lineWidth = 2.5;
-                    ctx.strokeStyle = isLit ? 'rgba(120, 53, 15, 0.85)' : 'rgba(10, 20, 15, 0.72)';
-                    ctx.strokeText(label, outerR - 14, 0);
-                    ctx.fillStyle = isLit ? '#1c1917' : '#fffaf0';
-                    ctx.fillText(label, outerR - 14, 0);
-                }
-                ctx.restore();
-            }
-
-            // Circumference pegs
-            for (let i = 0; i < total; i++) {
-                const pegA = rotRad + i * stepRad - Math.PI / 2;
-                const px = cx + Math.cos(pegA) * (outerR - 4);
-                const py = cy + Math.sin(pegA) * (outerR - 4);
-                ctx.beginPath();
-                ctx.arc(px, py, Math.max(2, Math.min(3.5, 160 / total)), 0, Math.PI * 2);
-                ctx.fillStyle = '#fde68a';
-                ctx.fill();
-            }
-
-            ctx.restore();
+            renderLuckyDrawWheelCanvas(
+                wheelCanvasRef.current,
+                wheelContainerRef.current,
+                items,
+                rotDeg,
+                sliceHighlight
+            );
         },
         [wheelEntries, highlightedSliceIdx]
     );
@@ -576,15 +462,35 @@ export default function LuckyDrawEngine({
         const primaryIndex = pickedIndices[0];
         const pickedRows = pickedIndices.map((idx) => poolSnapshot[idx]);
 
+        const spinId =
+            typeof crypto !== 'undefined' && crypto.randomUUID
+                ? crypto.randomUUID()
+                : `spin-${Date.now()}`;
         const startRot = rotationRef.current;
         const jitterInsideSlice = (Math.random() - 0.5) * stepDeg * 0.45;
-        const targetMod = normDeg(-(primaryIndex + 0.5) * stepDeg + jitterInsideSlice);
-        const currentMod = normDeg(startRot);
-        const forwardAlign = normDeg(targetMod - currentMod);
+        const targetMod = normWheelDeg(-(primaryIndex + 0.5) * stepDeg + jitterInsideSlice);
+        const currentMod = normWheelDeg(startRot);
+        const forwardAlign = normWheelDeg(targetMod - currentMod);
         const duration = Math.max(1500, config.spin_duration_ms || 8000);
         const extraSpins = duration >= 7000 ? 11 : duration >= 5000 ? 8 : 5;
         const totalDelta = extraSpins * 360 + forwardAlign;
         const finalRot = startRot + totalDelta;
+        const revealDelayMs = Math.max(0, config.reveal_delay_ms ?? 500);
+
+        const spinSignal: LuckyDrawLiveSignal = {
+            spin_id: spinId,
+            pool_names: poolSnapshot.map((r) => r.name),
+            primary_index: primaryIndex,
+            winner_names: pickedRows.map((r) => r.name),
+            round_name: activeRoundTitle,
+            start_rot: startRot,
+            final_rot: finalRot,
+            duration_ms: duration,
+            reveal_delay_ms: revealDelayMs,
+            started_at: Date.now(),
+            status: 'spinning',
+        };
+        emitLiveSignal(spinSignal);
 
         const startTime = performance.now();
         let lastSpokeStep = Math.floor(startRot / stepDeg);
@@ -629,7 +535,8 @@ export default function LuckyDrawEngine({
                     setRoundNameInput(`Draw #${nextRoundNum + 1}`);
                     setRoundNameTouched(false);
                 }
-            }, Math.max(0, config.reveal_delay_ms ?? 500));
+                emitLiveSignal({ ...spinSignal, status: 'revealed' });
+            }, revealDelayMs);
 
             recordSpinRoundAndMarkWinners(scope, {
                 roundNumber: nextRoundNum,
@@ -638,7 +545,10 @@ export default function LuckyDrawEngine({
                 removeAfterWin: config.rule_remove_winner,
                 pickedEntries: pickedRows,
             })
-                .then(() => refreshData(true))
+                .then(() => {
+                    refreshData(true);
+                    broadcastRefresh();
+                })
                 .catch((err) => {
                     console.error('Commit round failed:', err);
                     Swal.fire('Sync Warning', 'Winner drawn, but cloud save failed. Check connection.', 'warning');
@@ -846,9 +756,11 @@ export default function LuckyDrawEngine({
         if (!res.isConfirmed) return;
         await resetAllRoundsAndWinners(scope);
         setHighlightedSliceIdx(null);
+        setBigWinnerModalOpen(false);
         setRoundNameInput('Draw #1');
         setRoundNameTouched(false);
         await refreshData(true);
+        emitIdleSignal();
         Swal.fire('Reset Complete', 'All guests are eligible on the wheel again.', 'success');
     };
 
@@ -1041,6 +953,16 @@ export default function LuckyDrawEngine({
 
             {/* TOP-RIGHT CONTROLS */}
             <div className="fixed top-4 right-4 z-[60] flex items-center gap-2">
+                <Link
+                    href={scope === 'home' ? '/apps/lucky-draw/display' : `/projects/${scope}/lucky-draw/display`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Open Clean Stage LED Display in New Window"
+                    className="flex items-center gap-1.5 bg-gradient-to-r from-amber-300 to-amber-400 hover:from-amber-200 hover:to-amber-300 text-emerald-950 border border-amber-200 px-3.5 py-2 rounded-full shadow-lg text-xs font-black transition"
+                >
+                    <i className="fa-solid fa-tv" />
+                    <span className="hidden sm:inline">Stage Display</span>
+                </Link>
                 <button
                     type="button"
                     onClick={() => setQrModalOpen(true)}
@@ -1693,7 +1615,10 @@ export default function LuckyDrawEngine({
                     <div className="pb-8 pt-4 flex items-center justify-center gap-4 z-10">
                         <button
                             type="button"
-                            onClick={() => setBigWinnerModalOpen(false)}
+                            onClick={() => {
+                                setBigWinnerModalOpen(false);
+                                emitIdleSignal();
+                            }}
                             className="bg-gradient-to-r from-amber-300 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-emerald-950 text-lg sm:text-xl font-black px-10 py-3 rounded-full shadow-xl hover:scale-105 transition transform border-b-4 border-amber-700"
                         >
                             Back to Wheel
@@ -1854,6 +1779,17 @@ export default function LuckyDrawEngine({
                         </label>
 
                         <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                                type="button"
+                                onClick={() => patchConfig({ bg_image: SKA_POSTER_BG })}
+                                className={`col-span-2 text-[11px] font-bold py-1.5 px-2 rounded-lg border transition ${
+                                    config.bg_image === SKA_POSTER_BG
+                                        ? 'bg-emerald-900 text-amber-200 border-emerald-900'
+                                        : 'bg-white text-gray-700 border-gray-200'
+                                }`}
+                            >
+                                SKA Fun Fitness Poster
+                            </button>
                             <button
                                 type="button"
                                 onClick={() => patchConfig({ bg_image: EMERALD_VELVET_BG })}
