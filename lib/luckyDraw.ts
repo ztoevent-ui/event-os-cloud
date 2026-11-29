@@ -54,7 +54,7 @@ export type LuckyDrawRound = {
     created_at: string;
 };
 
-export const SKA_POSTER_BG = 'url(/assets/ska-fun-fitness-bg.jpg)';
+export const SKA_POSTER_BG = 'url(/assets/ska-fun-fitness-hd-bg.jpg)';
 export const SECRET_GARDEN_BG = 'url(/assets/smds-secret-garden-bg.jpg)';
 export const EMERALD_VELVET_BG = 'radial-gradient(circle at 50% 35%, #0f766e 0%, #064e3b 52%, #022c22 100%)';
 export const MIDNIGHT_GOLD_BG = 'radial-gradient(circle at 50% 35%, #312e81 0%, #0f172a 58%, #020617 100%)';

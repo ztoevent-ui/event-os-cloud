@@ -273,7 +273,7 @@ export default function PublicLuckyDrawCheckInPage({ params }: { params: Promise
             <div
                 className={`relative z-10 w-full flex flex-col items-center px-4 pb-8 ${
                     hasCustomBgUrl && !isPortraitPoster
-                        ? 'flex-1 justify-center pt-2 md:flex-none md:pt-32 md:pb-6'
+                        ? '-mt-2 pt-3 md:mt-0 md:pt-32 md:pb-6'
                         : 'pt-8 md:py-6 my-auto'
                 }`}
             >

@@ -22,6 +22,7 @@ import {
     clearLuckyDrawEntries,
     defaultLuckyDrawConfig,
     deleteLuckyDrawEntry,
+    extractBgUrl,
     fetchLuckyDrawBundle,
     importMasterNamesToWheel,
     normWheelDeg,
@@ -819,55 +820,176 @@ export default function LuckyDrawEngine({
         setTimeout(() => setCopiedQrLink(false), 1800);
     };
 
-    const handleDownloadQrPng = () => {
+    const handleDownloadQrPng = async () => {
         const qrCanvas = document.getElementById('ld-qr-canvas') as HTMLCanvasElement | null;
         if (!qrCanvas) return;
 
         const out = document.createElement('canvas');
         out.width = 900;
-        out.height = 1140;
+        out.height = 1200;
         const ctx = out.getContext('2d');
         if (!ctx) return;
 
-        // Clean poster card
-        const grad = ctx.createLinearGradient(0, 0, 0, out.height);
-        grad.addColorStop(0, '#064e3b');
-        grad.addColorStop(1, '#022c22');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, out.width, out.height);
+        const roundRectPath = (x: number, y: number, w: number, h: number, r: number) => {
+            ctx.beginPath();
+            ctx.moveTo(x + r, y);
+            ctx.arcTo(x + w, y, x + w, y + h, r);
+            ctx.arcTo(x + w, y + h, x, y + h, r);
+            ctx.arcTo(x, y + h, x, y, r);
+            ctx.arcTo(x, y, x + w, y, r);
+            ctx.closePath();
+        };
 
-        ctx.strokeStyle = '#fcd34d';
-        ctx.lineWidth = 8;
-        ctx.strokeRect(28, 28, out.width - 56, out.height - 56);
+        const bgUrl = extractBgUrl(config.bg_image);
+        let bgImg: HTMLImageElement | null = null;
+        if (bgUrl) {
+            try {
+                bgImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+                    const img = new Image();
+                    if (/^https?:\/\//i.test(bgUrl)) img.crossOrigin = 'anonymous';
+                    img.onload = () => resolve(img);
+                    img.onerror = reject;
+                    img.src = bgUrl;
+                });
+            } catch {
+                bgImg = null;
+            }
+        }
 
-        ctx.fillStyle = '#fde68a';
-        ctx.font = 'bold 26px Inter, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('SCAN TO JOIN LUCKY DRAW', out.width / 2, 110);
+        if (bgImg) {
+            const imgRatio = (bgImg.naturalWidth || 1) / (bgImg.naturalHeight || 1);
+            if (imgRatio > 1.2) {
+                // Seamless sky-to-meadow backdrop + edge-to-edge top artwork
+                const baseGrad = ctx.createLinearGradient(0, 0, 0, out.height);
+                baseGrad.addColorStop(0, '#dff4ff');
+                baseGrad.addColorStop(0.32, '#bfeafa');
+                baseGrad.addColorStop(0.46, '#23783d');
+                baseGrad.addColorStop(0.75, '#175d32');
+                baseGrad.addColorStop(1, '#0a3a24');
+                ctx.fillStyle = baseGrad;
+                ctx.fillRect(0, 0, out.width, out.height);
 
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '900 44px Inter, sans-serif';
-        ctx.fillText(config.title || projectName || 'Lucky Draw', out.width / 2, 175, 780);
+                const drawH = Math.round(out.width / imgRatio);
+                ctx.drawImage(bgImg, 0, 0, out.width, drawH);
 
-        // White QR Backing
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(200, 240, 500, 500);
-        ctx.drawImage(qrCanvas, 230, 270, 440, 440);
+                // Smooth meadow feather at bottom edge of hero artwork
+                const feather = ctx.createLinearGradient(0, Math.max(0, drawH - 70), 0, drawH);
+                feather.addColorStop(0, 'rgba(35, 120, 61, 0)');
+                feather.addColorStop(0.75, 'rgba(35, 120, 61, 0.88)');
+                feather.addColorStop(1, '#23783d');
+                ctx.fillStyle = feather;
+                ctx.fillRect(0, Math.max(0, drawH - 70), out.width, 72);
+            } else {
+                // Portrait / square image cover fill
+                const canvasRatio = out.width / out.height;
+                let dw = out.width;
+                let dh = out.height;
+                let dx = 0;
+                let dy = 0;
+                if (imgRatio > canvasRatio) {
+                    dw = out.height * imgRatio;
+                    dx = (out.width - dw) / 2;
+                } else {
+                    dh = out.width / imgRatio;
+                    dy = 0;
+                }
+                ctx.drawImage(bgImg, dx, dy, dw, dh);
+                ctx.fillStyle = 'rgba(2, 44, 34, 0.25)';
+                ctx.fillRect(0, 0, out.width, out.height);
+            }
 
-        ctx.fillStyle = '#d1fae5';
-        ctx.font = '600 24px Inter, sans-serif';
-        ctx.fillText(
-            config.rule_filter_master_list
-                ? 'Enter your Full Name as registered for instant check-in'
-                : 'Scan QR Code & Enter Full Name to enter the wheel',
-            out.width / 2,
-            825,
-            780
-        );
+            // Sleek Frosted White Card with QR & Clean Guest CTA
+            const cardX = 110;
+            const cardW = 680;
+            const cardY = imgRatio > 1.2 ? Math.min(520, Math.round(out.width / imgRatio) - 10) : 340;
+            const cardH = Math.min(650, out.height - cardY - 48);
 
-        ctx.fillStyle = '#fcd34d';
-        ctx.font = 'bold 20px monospace';
-        ctx.fillText(qrCheckInUrl, out.width / 2, 900, 800);
+            ctx.save();
+            ctx.shadowColor = 'rgba(6, 38, 48, 0.35)';
+            ctx.shadowBlur = 40;
+            ctx.shadowOffsetY = 16;
+            roundRectPath(cardX, cardY, cardW, cardH, 34);
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+            ctx.fill();
+            ctx.restore();
+
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+            ctx.lineWidth = 4;
+            roundRectPath(cardX, cardY, cardW, cardH, 34);
+            ctx.stroke();
+
+            // Teal-Navy Card Header Band
+            ctx.save();
+            roundRectPath(cardX, cardY, cardW, 136, 34);
+            ctx.clip();
+            const hdrGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + 136);
+            hdrGrad.addColorStop(0, '#0f766e');
+            hdrGrad.addColorStop(0.5, '#0e7490');
+            hdrGrad.addColorStop(1, '#1e3a8a');
+            ctx.fillStyle = hdrGrad;
+            ctx.fillRect(cardX, cardY, cardW, 136);
+            ctx.restore();
+
+            ctx.fillStyle = '#fde68a';
+            ctx.font = 'bold 20px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('SCAN TO JOIN LUCKY DRAW', out.width / 2, cardY + 46);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = '900 34px Inter, sans-serif';
+            ctx.fillText(config.title || projectName || 'Lucky Draw', out.width / 2, cardY + 98, cardW - 64);
+
+            // Crisp QR Code in Center of Card
+            const qrSize = Math.min(340, cardH - 250);
+            const qrX = (out.width - qrSize) / 2;
+            const qrY = cardY + 165;
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(qrX - 16, qrY - 16, qrSize + 32, qrSize + 32);
+            ctx.strokeStyle = '#cbd5e1';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(qrX - 16, qrY - 16, qrSize + 32, qrSize + 32);
+            ctx.drawImage(qrCanvas, qrX, qrY, qrSize, qrSize);
+
+            ctx.fillStyle = '#0f172a';
+            ctx.font = 'bold 22px Inter, sans-serif';
+            ctx.fillText('Scan QR & Key In Your Full Name', out.width / 2, qrY + qrSize + 52, cardW - 60);
+
+            ctx.fillStyle = '#0e7490';
+            ctx.font = '600 15px monospace';
+            ctx.fillText(qrCheckInUrl, out.width / 2, qrY + qrSize + 84, cardW - 60);
+        } else {
+            // Classic gradient fallback poster
+            const grad = ctx.createLinearGradient(0, 0, 0, out.height);
+            grad.addColorStop(0, '#064e3b');
+            grad.addColorStop(1, '#022c22');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, out.width, out.height);
+
+            ctx.strokeStyle = '#fcd34d';
+            ctx.lineWidth = 8;
+            ctx.strokeRect(28, 28, out.width - 56, out.height - 56);
+
+            ctx.fillStyle = '#fde68a';
+            ctx.font = 'bold 26px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('SCAN TO JOIN LUCKY DRAW', out.width / 2, 110);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = '900 44px Inter, sans-serif';
+            ctx.fillText(config.title || projectName || 'Lucky Draw', out.width / 2, 175, 780);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(200, 250, 500, 500);
+            ctx.drawImage(qrCanvas, 230, 280, 440, 440);
+
+            ctx.fillStyle = '#d1fae5';
+            ctx.font = '600 24px Inter, sans-serif';
+            ctx.fillText('Scan QR Code & Enter Full Name to enter the wheel', out.width / 2, 835, 780);
+
+            ctx.fillStyle = '#fcd34d';
+            ctx.font = 'bold 20px monospace';
+            ctx.fillText(qrCheckInUrl, out.width / 2, 910, 800);
+        }
 
         const a = document.createElement('a');
         a.download = `lucky-draw-qr-${scope}.png`;
@@ -2029,72 +2151,84 @@ export default function LuckyDrawEngine({
             )}
 
             {/* QR CODE CHECK-IN POSTER MODAL */}
-            {qrModalOpen && (
+            {qrModalOpen && (() => {
+                const modalBgUrl = extractBgUrl(config.bg_image);
+                return (
                 <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-                    <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border-2 border-amber-300 text-center space-y-4 relative">
+                    <div className="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border-2 border-amber-300 text-center relative">
+                        {modalBgUrl && (
+                            <div className="relative w-full h-36 overflow-hidden">
+                                <img
+                                    src={modalBgUrl}
+                                    alt={config.title || 'Event Backdrop'}
+                                    className="w-full h-full object-cover object-center"
+                                />
+                                <div className="absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-white/95" />
+                            </div>
+                        )}
                         <button
                             type="button"
                             onClick={() => setQrModalOpen(false)}
-                            className="absolute top-4 right-4 text-gray-400 hover:text-gray-700 text-lg"
+                            className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/85 hover:bg-white text-gray-700 shadow flex items-center justify-center text-base z-10"
                         >
                             <i className="fa-solid fa-xmark" />
                         </button>
 
-                        <div>
-                            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-900 text-[11px] font-black uppercase tracking-wider mb-2">
-                                <i className="fa-solid fa-qrcode" />
-                                Guest QR Check-In
+                        <div className={`px-6 pb-6 space-y-4 ${modalBgUrl ? '-mt-4 relative z-10' : 'pt-6'}`}>
+                            <div>
+                                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-100 text-teal-900 text-[11px] font-black uppercase tracking-wider mb-2">
+                                    <i className="fa-solid fa-qrcode" />
+                                    Guest QR Check-In
+                                </div>
+                                <h3 className="font-black text-lg text-gray-900">{config.title || projectName}</h3>
+                                <p className="text-xs text-gray-500 mt-0.5">
+                                    {projectVenue ? `📍 ${projectVenue}` : 'Scan QR code to enter Lucky Draw'}
+                                </p>
                             </div>
-                            <h3 className="font-black text-lg text-gray-900">{config.title || projectName}</h3>
-                            <p className="text-xs text-gray-500 mt-0.5">
-                                {projectVenue ? `📍 ${projectVenue} • ` : ''}
-                                {config.rule_filter_master_list
-                                    ? 'Master List Calibration ON (unmatched wait for approval)'
-                                    : 'Open Check-In (guests join wheel immediately)'}
-                            </p>
-                        </div>
 
-                        <div className="inline-flex p-4 bg-white rounded-2xl border-2 border-emerald-900/15 shadow-inner">
-                            <QRCodeCanvas
-                                id="ld-qr-canvas"
-                                value={qrCheckInUrl}
-                                size={220}
-                                level="M"
-                                includeMargin
-                            />
-                        </div>
+                            <div className="inline-flex p-4 bg-white rounded-2xl border-2 border-teal-900/15 shadow-inner">
+                                <QRCodeCanvas
+                                    id="ld-qr-canvas"
+                                    value={qrCheckInUrl}
+                                    size={220}
+                                    level="M"
+                                    includeMargin
+                                />
+                            </div>
 
-                        <div className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-[11px] font-mono text-gray-700 break-all">
-                            {qrCheckInUrl}
-                        </div>
+                            <div className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-[11px] font-mono text-gray-700 break-all">
+                                {qrCheckInUrl}
+                            </div>
 
-                        <div className="grid grid-cols-3 gap-2">
-                            <button
-                                type="button"
-                                onClick={handleCopyQrUrl}
-                                className="bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold py-2.5 rounded-xl transition"
-                            >
-                                <i className={`fa-solid ${copiedQrLink ? 'fa-check' : 'fa-copy'} mr-1`} />
-                                {copiedQrLink ? 'Copied' : 'Copy'}
-                            </button>
-                            <Link
-                                href={`/public/lucky-draw/${scope}`}
-                                target="_blank"
-                                className="bg-emerald-800 hover:bg-emerald-700 text-amber-100 text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"
-                            >
-                                <i className="fa-solid fa-arrow-up-right-from-square" /> Open
-                            </Link>
-                            <button
-                                type="button"
-                                onClick={handleDownloadQrPng}
-                                className="bg-amber-500 hover:bg-amber-400 text-emerald-950 text-xs font-black py-2.5 rounded-xl transition"
-                            >
-                                <i className="fa-solid fa-download mr-1" /> Poster
-                            </button>
+                            <div className="grid grid-cols-3 gap-2">
+                                <button
+                                    type="button"
+                                    onClick={handleCopyQrUrl}
+                                    className="bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold py-2.5 rounded-xl transition"
+                                >
+                                    <i className={`fa-solid ${copiedQrLink ? 'fa-check' : 'fa-copy'} mr-1`} />
+                                    {copiedQrLink ? 'Copied' : 'Copy'}
+                                </button>
+                                <Link
+                                    href={`/public/lucky-draw/${scope}`}
+                                    target="_blank"
+                                    className="bg-emerald-800 hover:bg-emerald-700 text-amber-100 text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"
+                                >
+                                    <i className="fa-solid fa-arrow-up-right-from-square" /> Open
+                                </Link>
+                                <button
+                                    type="button"
+                                    onClick={handleDownloadQrPng}
+                                    className="bg-amber-500 hover:bg-amber-400 text-emerald-950 text-xs font-black py-2.5 rounded-xl transition"
+                                >
+                                    <i className="fa-solid fa-download mr-1" /> Poster
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
-            )}
+                );
+            })()}
 
             <audio ref={winSoundRef} src="/assets/celebrate.mp3" preload="metadata" />
         </div>
