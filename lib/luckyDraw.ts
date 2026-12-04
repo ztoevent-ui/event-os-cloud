@@ -417,6 +417,17 @@ export async function deleteLuckyDrawEntry(entryId: string): Promise<void> {
     if (error) throw new Error(error.message);
 }
 
+export async function deleteLuckyDrawEntries(entryIds: string[]): Promise<void> {
+    const cleanIds = Array.from(new Set(entryIds.filter(Boolean)));
+    if (cleanIds.length === 0) return;
+    const chunkSize = 100;
+    for (let i = 0; i < cleanIds.length; i += chunkSize) {
+        const chunk = cleanIds.slice(i, i + chunkSize);
+        const { error } = await supabase.from('tool_states').delete().in('id', chunk);
+        if (error) throw new Error(error.message);
+    }
+}
+
 export async function clearLuckyDrawEntries(scope: LuckyDrawScope): Promise<void> {
     const meta = getScopeMeta(scope);
     const baseQuery = supabase.from('tool_states').delete().eq('tool_name', meta.entryTool);

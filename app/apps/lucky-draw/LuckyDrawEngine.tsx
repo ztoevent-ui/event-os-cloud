@@ -21,6 +21,7 @@ import {
     addLuckyDrawEntry,
     clearLuckyDrawEntries,
     defaultLuckyDrawConfig,
+    deleteLuckyDrawEntries,
     deleteLuckyDrawEntry,
     extractBgUrl,
     fetchLuckyDrawBundle,
@@ -67,6 +68,8 @@ export default function LuckyDrawEngine({
     const [quickAddName, setQuickAddName] = useState('');
     const [addingGuest, setAddingGuest] = useState(false);
     const [busyRowId, setBusyRowId] = useState<string | null>(null);
+    const [selectedApprovedIds, setSelectedApprovedIds] = useState<string[]>([]);
+    const [deletingBulk, setDeletingBulk] = useState(false);
     const [newMasterSingle, setNewMasterSingle] = useState('');
 
     // Master List Bulk Import Modal
@@ -166,6 +169,14 @@ export default function LuckyDrawEngine({
         if (!q) return wheelEntries;
         return wheelEntries.filter((e) => e.name.toLowerCase().includes(q));
     }, [wheelEntries, searchQuery]);
+
+    useEffect(() => {
+        const validIds = new Set(wheelEntries.map((e) => e.id));
+        setSelectedApprovedIds((prev) => {
+            const next = prev.filter((id) => validIds.has(id));
+            return next.length === prev.length ? prev : next;
+        });
+    }, [wheelEntries]);
 
     const filteredPendingEntries = useMemo(() => {
         const q = searchQuery.trim().toLowerCase();
@@ -574,6 +585,7 @@ export default function LuckyDrawEngine({
             await addLuckyDrawEntry(scope, trimmed, { status: 'approved', source: 'manual' });
             setQuickAddName('');
             await refreshData(true);
+            broadcastRefresh();
         } catch (err: any) {
             Swal.fire('Add Failed', err?.message || 'Could not add participant.', 'error');
         } finally {
@@ -582,15 +594,101 @@ export default function LuckyDrawEngine({
     };
 
     const handleRemoveWheelGuest = async (entry: LuckyDrawEntry) => {
-        if (isSpinning || busyRowId) return;
+        if (isSpinning || busyRowId || deletingBulk) return;
         setBusyRowId(entry.id);
         try {
             await deleteLuckyDrawEntry(entry.id);
             setEntries((prev) => prev.filter((x) => x.id !== entry.id));
+            setSelectedApprovedIds((prev) => prev.filter((id) => id !== entry.id));
+            broadcastRefresh();
         } catch (err: any) {
-            Swal.fire('Remove Failed', err?.message || 'Could not remove participant.', 'error');
+            Swal.fire('Delete Failed', err?.message || 'Could not delete approved guest.', 'error');
         } finally {
             setBusyRowId(null);
+        }
+    };
+
+    const toggleApprovedSelect = (entryId: string) => {
+        setSelectedApprovedIds((prev) =>
+            prev.includes(entryId) ? prev.filter((id) => id !== entryId) : [...prev, entryId]
+        );
+    };
+
+    const visibleApprovedIds = useMemo(
+        () => filteredWheelEntries.map((e) => e.id),
+        [filteredWheelEntries]
+    );
+
+    const allVisibleSelected =
+        visibleApprovedIds.length > 0 &&
+        visibleApprovedIds.every((id) => selectedApprovedIds.includes(id));
+
+    const toggleSelectAllVisibleApproved = () => {
+        if (allVisibleSelected) {
+            const visibleSet = new Set(visibleApprovedIds);
+            setSelectedApprovedIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+        } else {
+            setSelectedApprovedIds((prev) => Array.from(new Set([...prev, ...visibleApprovedIds])));
+        }
+    };
+
+    const handleDeleteSelectedApproved = async () => {
+        if (isSpinning || deletingBulk || selectedApprovedIds.length === 0) return;
+        const count = selectedApprovedIds.length;
+        const res = await Swal.fire({
+            title: `Delete ${count} Approved Name${count > 1 ? 's' : ''}?`,
+            text: 'Selected names will be removed from the Approved Lucky Draw Wheel list.',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#dc2626',
+            confirmButtonText: `Delete (${count})`,
+        });
+        if (!res.isConfirmed) return;
+
+        setDeletingBulk(true);
+        try {
+            const deleteSet = new Set(selectedApprovedIds);
+            await deleteLuckyDrawEntries(selectedApprovedIds);
+            setEntries((prev) => prev.filter((x) => !deleteSet.has(x.id)));
+            setSelectedApprovedIds([]);
+            setHighlightedSliceIdx(null);
+            broadcastRefresh();
+        } catch (err: any) {
+            Swal.fire('Delete Failed', err?.message || 'Could not delete selected names.', 'error');
+        } finally {
+            setDeletingBulk(false);
+        }
+    };
+
+    const handleDeleteAllApproved = async () => {
+        const targets = searchQuery.trim() ? filteredWheelEntries : wheelEntries;
+        if (isSpinning || deletingBulk || targets.length === 0) return;
+        const isFiltered = Boolean(searchQuery.trim());
+        const res = await Swal.fire({
+            title: isFiltered
+                ? `Delete ${targets.length} Matching Approved Name${targets.length > 1 ? 's' : ''}?`
+                : `Delete All ${targets.length} Approved Names?`,
+            text: 'Removes them from the active Approved Lucky Draw Wheel list only. Pending Filter queue, Master List, and recorded Rounds are untouched.',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#dc2626',
+            confirmButtonText: isFiltered ? `Delete (${targets.length})` : 'Delete All Approved',
+        });
+        if (!res.isConfirmed) return;
+
+        setDeletingBulk(true);
+        try {
+            const ids = targets.map((t) => t.id);
+            const deleteSet = new Set(ids);
+            await deleteLuckyDrawEntries(ids);
+            setEntries((prev) => prev.filter((x) => !deleteSet.has(x.id)));
+            setSelectedApprovedIds([]);
+            setHighlightedSliceIdx(null);
+            broadcastRefresh();
+        } catch (err: any) {
+            Swal.fire('Delete Failed', err?.message || 'Could not clear approved names.', 'error');
+        } finally {
+            setDeletingBulk(false);
         }
     };
 
@@ -612,6 +710,7 @@ export default function LuckyDrawEngine({
                 }
             }
             await refreshData(true);
+            broadcastRefresh();
         } catch (err: any) {
             Swal.fire('Approve Failed', err?.message || 'Could not approve guest.', 'error');
         } finally {
@@ -625,6 +724,7 @@ export default function LuckyDrawEngine({
         try {
             await deleteLuckyDrawEntry(entry.id);
             setEntries((prev) => prev.filter((x) => x.id !== entry.id));
+            broadcastRefresh();
         } catch (err: any) {
             Swal.fire('Reject Failed', err?.message || 'Could not remove pending entry.', 'error');
         } finally {
@@ -647,6 +747,7 @@ export default function LuckyDrawEngine({
             pendingEntries.map((entry) => updateLuckyDrawEntry(entry, { status: 'approved' }))
         );
         await refreshData(true);
+        broadcastRefresh();
     };
 
     // Master List Handlers
@@ -715,6 +816,7 @@ export default function LuckyDrawEngine({
         if (!res.isConfirmed) return;
         const countAdded = await importMasterNamesToWheel(scope, masterList);
         await refreshData(true);
+        broadcastRefresh();
         setLeftTab('wheel');
         Swal.fire('Added to Wheel', `Added ${countAdded} participant(s) onto the spinning wheel.`, 'success');
     };
@@ -731,6 +833,7 @@ export default function LuckyDrawEngine({
         if (!res.isConfirmed) return;
         await undoWinnerInRound(scope, round, entryId, entries, rounds.filter((r) => r.id !== round.id));
         await refreshData(true);
+        broadcastRefresh();
     };
 
     const handleUndoEntireRound = async (round: LuckyDrawRound) => {
@@ -744,6 +847,7 @@ export default function LuckyDrawEngine({
         if (!res.isConfirmed) return;
         await undoWholeRound(round, entries, rounds);
         await refreshData(true);
+        broadcastRefresh();
     };
 
     const handleResetAllRounds = async () => {
@@ -1173,7 +1277,7 @@ export default function LuckyDrawEngine({
                                     : 'text-emerald-950/70 hover:text-emerald-950'
                                     }`}
                             >
-                                Wheel ({wheelEntries.length})
+                                Approved ({wheelEntries.length})
                             </button>
                             <button
                                 type="button"
@@ -1199,7 +1303,7 @@ export default function LuckyDrawEngine({
                             </button>
                         </div>
 
-                        {/* TAB 1: WHEEL POOL (+ / -) */}
+                        {/* TAB 1: APPROVED LUCKY DRAW NAME LIST (+ / DELETE) */}
                         {leftTab === 'wheel' && (
                             <>
                                 <form onSubmit={handleQuickAddWheelGuest} className="flex gap-1.5 mb-2">
@@ -1225,46 +1329,101 @@ export default function LuckyDrawEngine({
                                         type="text"
                                         value={searchQuery}
                                         onChange={(e) => setSearchQuery(e.target.value)}
-                                        placeholder="Search wheel pool..."
+                                        placeholder="Search approved list..."
                                         className="w-full text-[11px] bg-white border border-gray-200 rounded-lg pl-7 pr-2.5 py-1 text-gray-700 outline-none"
                                     />
                                 </div>
 
+                                {wheelEntries.length > 0 && (
+                                    <div className="flex items-center justify-between gap-1.5 bg-emerald-50/90 border border-emerald-200/80 rounded-lg px-2 py-1.5 mb-2">
+                                        <label className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-950 cursor-pointer select-none">
+                                            <input
+                                                type="checkbox"
+                                                checked={allVisibleSelected}
+                                                disabled={isSpinning || deletingBulk || visibleApprovedIds.length === 0}
+                                                onChange={toggleSelectAllVisibleApproved}
+                                                className="rounded accent-rose-600 w-3.5 h-3.5"
+                                            />
+                                            <span>Select All</span>
+                                        </label>
+
+                                        {selectedApprovedIds.length > 0 ? (
+                                            <button
+                                                type="button"
+                                                onClick={handleDeleteSelectedApproved}
+                                                disabled={isSpinning || deletingBulk}
+                                                className="bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-[10px] font-black px-2.5 py-1 rounded-md transition flex items-center gap-1 shadow-xs"
+                                            >
+                                                <i className="fa-solid fa-trash-can" />
+                                                Delete ({selectedApprovedIds.length})
+                                            </button>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                onClick={handleDeleteAllApproved}
+                                                disabled={isSpinning || deletingBulk || visibleApprovedIds.length === 0}
+                                                className="text-rose-600 hover:bg-rose-100 disabled:opacity-45 text-[10px] font-black px-2 py-1 rounded-md transition flex items-center gap-1"
+                                            >
+                                                <i className="fa-solid fa-trash-can" />
+                                                {searchQuery.trim()
+                                                    ? `Delete (${filteredWheelEntries.length})`
+                                                    : 'Delete All'}
+                                            </button>
+                                        )}
+                                    </div>
+                                )}
+
                                 <div className="flex-1 overflow-y-auto space-y-1 pr-1">
                                     {filteredWheelEntries.length === 0 ? (
                                         <div className="text-center text-xs text-gray-400 py-8 px-2">
-                                            No active guests on the wheel. Add manually, scan QR, or push from Master List.
+                                            No approved guests on the wheel. Add manually, scan QR, or push from Master List.
                                         </div>
                                     ) : (
-                                        filteredWheelEntries.map((p, idx) => (
-                                            <div
-                                                key={p.id}
-                                                className="group bg-white hover:bg-emerald-50/70 px-2.5 py-1.5 rounded-lg border border-amber-200/60 flex items-center justify-between gap-2 shadow-xs"
-                                            >
-                                                <div className="min-w-0 flex items-center gap-1.5">
-                                                    <span className="text-[10px] font-bold text-emerald-700/70 w-5 shrink-0">
-                                                        {idx + 1}.
-                                                    </span>
-                                                    <span className="text-xs font-semibold text-emerald-950 truncate" title={p.name}>
-                                                        {p.name}
-                                                    </span>
-                                                    {p.source === 'qr' && (
-                                                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 shrink-0">
-                                                            QR
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleRemoveWheelGuest(p)}
-                                                    disabled={isSpinning || busyRowId === p.id}
-                                                    title="Remove from wheel"
-                                                    className="text-gray-400 hover:text-rose-600 hover:bg-rose-50 w-5 h-5 rounded flex items-center justify-center text-xs transition shrink-0"
+                                        filteredWheelEntries.map((p, idx) => {
+                                            const isChecked = selectedApprovedIds.includes(p.id);
+                                            return (
+                                                <div
+                                                    key={p.id}
+                                                    className={`group px-2 py-1.5 rounded-lg border flex items-center justify-between gap-2 shadow-xs transition ${
+                                                        isChecked
+                                                            ? 'bg-rose-50/90 border-rose-300'
+                                                            : 'bg-white hover:bg-emerald-50/70 border-amber-200/60'
+                                                    }`}
                                                 >
-                                                    <i className="fa-solid fa-minus" />
-                                                </button>
-                                            </div>
-                                        ))
+                                                    <div className="min-w-0 flex items-center gap-1.5">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={isChecked}
+                                                            disabled={isSpinning || deletingBulk}
+                                                            onChange={() => toggleApprovedSelect(p.id)}
+                                                            aria-label={`Select ${p.name}`}
+                                                            className="rounded accent-rose-600 w-3.5 h-3.5 shrink-0 cursor-pointer"
+                                                        />
+                                                        <span className="text-[10px] font-bold text-emerald-700/70 w-5 shrink-0">
+                                                            {idx + 1}.
+                                                        </span>
+                                                        <span className="text-xs font-semibold text-emerald-950 truncate" title={p.name}>
+                                                            {p.name}
+                                                        </span>
+                                                        {p.source === 'qr' && (
+                                                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 shrink-0">
+                                                                QR
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleRemoveWheelGuest(p)}
+                                                        disabled={isSpinning || busyRowId === p.id || deletingBulk}
+                                                        title={`Delete ${p.name}`}
+                                                        aria-label={`Delete ${p.name}`}
+                                                        className="text-gray-400 hover:text-rose-600 hover:bg-rose-100 w-6 h-6 rounded-md flex items-center justify-center text-xs transition shrink-0"
+                                                    >
+                                                        <i className="fa-solid fa-trash-can" />
+                                                    </button>
+                                                </div>
+                                            );
+                                        })
                                     )}
                                 </div>
                             </>
@@ -1322,10 +1481,9 @@ export default function LuckyDrawEngine({
                                                         <button
                                                             type="button"
                                                             onClick={async () => {
-                                                                for (const extra of grp.items.slice(1)) {
-                                                                    await deleteLuckyDrawEntry(extra.id);
-                                                                }
+                                                                await deleteLuckyDrawEntries(grp.items.slice(1).map((x) => x.id));
                                                                 await refreshData(true);
+                                                                broadcastRefresh();
                                                             }}
                                                             className="bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold px-2 py-0.5 rounded shrink-0"
                                                         >
@@ -2086,6 +2244,7 @@ export default function LuckyDrawEngine({
                                 if (!res.isConfirmed) return;
                                 await clearLuckyDrawEntries(scope);
                                 await refreshData(true);
+                                broadcastRefresh();
                                 Swal.fire('Cleared', 'Wheel entries cleared cleanly.', 'success');
                             }}
                             className="w-full text-red-600 hover:bg-red-50 font-bold py-2 rounded-xl transition text-xs flex items-center justify-center gap-2"
