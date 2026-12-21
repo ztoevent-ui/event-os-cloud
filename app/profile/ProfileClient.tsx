@@ -192,7 +192,7 @@ const ADVANTAGES = [
 ];
 
 const WHATSAPP_URL =
-    'https://wa.me/601110515155?text=' +
+    'https://wa.me/60105029356?text=' +
     encodeURIComponent(
         'Hi ZTO Event, I viewed ztoevent.com/profile and would like to request a quotation.'
     );
@@ -264,9 +264,11 @@ export default function ProfileClient() {
             <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0B0F19]/85 backdrop-blur-xl print:hidden">
                 <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-3 md:px-8">
                     <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-amber-400/40 bg-amber-400/10 text-amber-400 font-black text-xs">
-                            ZTO
-                        </div>
+                        <img
+                            src="/assets/zto-logo.jpg"
+                            alt="Zero To One Event"
+                            className="h-9 w-9 shrink-0 rounded-lg border border-amber-400/35 object-cover"
+                        />
                         <span className="truncate text-sm font-black tracking-wide text-white uppercase">
                             Zero To One Event
                         </span>
@@ -299,10 +301,12 @@ export default function ProfileClient() {
                 <section className="pt-10 pb-8 md:pt-16 md:pb-12 print:pt-1 print:pb-5">
                     {/* Print Letterhead */}
                     <div className="hidden print:flex items-center justify-between border-b-2 border-slate-900 pb-3 mb-5">
-                        <div className="flex items-center gap-2.5">
-                            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-amber-400 font-black text-xs">
-                                ZTO
-                            </div>
+                        <div className="flex items-center gap-3">
+                            <img
+                                src="/assets/zto-logo.jpg"
+                                alt="Zero To One Event"
+                                className="h-11 w-11 shrink-0 rounded-lg object-cover"
+                            />
                             <div>
                                 <p className="text-base font-black uppercase text-slate-900">Zero To One Event PLT</p>
                                 <p className="text-[9px] font-semibold uppercase tracking-wider text-slate-600">
@@ -582,6 +586,10 @@ export default function ProfileClient() {
                                     Lot 980, Jalan Kuala Segan, Bintulu, Sarawak
                                 </p>
                                 <p>
+                                    <i className="fa-solid fa-phone text-amber-400 mr-2 print:text-amber-700" />
+                                    +60 10-502 9356
+                                </p>
+                                <p>
                                     <i className="fa-solid fa-envelope text-amber-400 mr-2 print:text-amber-700" />
                                     z.t.o.event@gmail.com
                                 </p>
@@ -594,7 +602,7 @@ export default function ProfileClient() {
                                     className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-black text-slate-950 hover:bg-emerald-400 transition"
                                 >
                                     <i className="fa-brands fa-whatsapp text-sm" />
-                                    +60 11-1051 5155
+                                    +60 10-502 9356
                                 </a>
                                 <button
                                     type="button"
