@@ -7,7 +7,8 @@ type Category =
     | 'All'
     | 'Oil & Gas / Industrial'
     | 'Gov & Expos'
-    | 'Corporate & Events';
+    | 'Corporate & Events'
+    | 'Event Coordination';
 
 interface CaseStudy {
     id: string;
@@ -24,6 +25,7 @@ const CATEGORIES: Category[] = [
     'Oil & Gas / Industrial',
     'Gov & Expos',
     'Corporate & Events',
+    'Event Coordination',
 ];
 
 const KEY_METRICS = [
@@ -45,14 +47,14 @@ const CAPABILITIES = [
         tags: ['Octanorm Booths', 'Custom Fascia', 'VIP Protocol'],
     },
     {
-        title: 'AV & LED Walls',
+        title: 'AV, LED & Event Tech',
         icon: 'fa-solid fa-tower-broadcast',
-        tags: ['NovaStar LED', 'PA & Lighting', 'Live Broadcast'],
+        tags: ['NovaStar LED', 'Live Broadcast', 'ZTOEvent OS'],
     },
     {
-        title: 'Event Tech',
-        icon: 'fa-solid fa-code',
-        tags: ['ZTOEvent OS', 'QR Check-In', 'Lucky Draw'],
+        title: 'Event Coordination',
+        icon: 'fa-solid fa-clipboard-check',
+        tags: ['Showcalling', 'Emcee & Crew', 'Run-of-Show'],
     },
 ];
 
@@ -169,6 +171,34 @@ const CASE_STUDIES: CaseStudy[] = [
             { src: '/projects/petronas-langkawi/02-10.webp', caption: 'Production Execution' },
             { src: '/projects/petronas-langkawi/08-5.webp', caption: 'Event Environment' },
             { src: '/projects/petronas-langkawi/10-6.webp', caption: 'On-Site Staging' },
+        ],
+    },
+    {
+        id: 'event-coordination',
+        title: 'Wedding & Gala Coordination',
+        client: 'Private Weddings · BBC Plantation',
+        category: 'Event Coordination',
+        location: 'Bintulu',
+        tags: ['Showcalling', 'Emcee & Crew', 'On-Site Flow'],
+        photos: [
+            { src: '/projects/wedding-annual-dinner/0c234c78-dc3a-459b-aee1-7a5cceaf993a.JPG', caption: 'Bride, Groom & ZTO Coordination Team' },
+            { src: '/projects/wedding-annual-dinner/emcee-crew.jpg', caption: 'ZTO Crew & Emcee On-Site' },
+            { src: '/projects/wedding-annual-dinner/IMG_1482.JPG', caption: 'Happy Client & ZTO Crew' },
+            { src: '/projects/wedding-annual-dinner/56d9fe89-c537-474b-9489-9de451a13f31.JPG', caption: 'BBC Plantation Annual Dinner Stage' },
+            { src: '/projects/wedding-annual-dinner/3332616a-4290-4548-8521-5ad5f6360699.JPG', caption: 'Annual Dinner Entrance Arch' },
+        ],
+    },
+    {
+        id: 'clear-marquee-wedding',
+        title: 'Transparent Marquee Wedding',
+        client: 'Outdoor Wedding Production',
+        category: 'Event Coordination',
+        location: 'Bintulu',
+        tags: ['Clear Marquee', 'Chandelier & LED', 'Full Production'],
+        photos: [
+            { src: '/projects/wedding-annual-dinner/tkwedding_p4-72.jpg', caption: 'Aerial View · Clear Marquee Setup' },
+            { src: '/projects/wedding-annual-dinner/TKWedding_P4-75.JPG', caption: 'Floral Arch & Clear-Roof Aisle' },
+            { src: '/projects/wedding-annual-dinner/a2e58c70-5f29-48f8-b8a6-ab80b7efd083.JPG', caption: 'Night Reception & Stage Production' },
         ],
     },
 ];
@@ -326,7 +356,7 @@ export default function ProfileClient() {
                             <span className="text-amber-400 print-accent">Infrastructure.</span>
                         </h1>
                         <p className="text-base sm:text-lg font-medium text-slate-300 mb-6 print:text-slate-700 print:text-xs print:mb-4">
-                            Industrial camps · Government expos · AV, LED &amp; event tech.
+                            Industrial camps · Expos · AV &amp; LED · Event coordination.
                         </p>
 
                         <div className="flex flex-wrap gap-3 print:hidden">
