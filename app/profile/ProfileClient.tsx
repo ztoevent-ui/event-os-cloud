@@ -7,8 +7,7 @@ type Category =
     | 'All'
     | 'Oil & Gas / Industrial'
     | 'Gov & Expos'
-    | 'Corporate & Broadcast'
-    | 'Sports & Tech';
+    | 'Corporate & Events';
 
 interface CaseStudy {
     id: string;
@@ -25,8 +24,7 @@ const CATEGORIES: Category[] = [
     'All',
     'Oil & Gas / Industrial',
     'Gov & Expos',
-    'Corporate & Broadcast',
-    'Sports & Tech',
+    'Corporate & Events',
 ];
 
 const KEY_METRICS = [
@@ -151,43 +149,15 @@ const CASE_STUDIES: CaseStudy[] = [
         photos: [
             { src: '/projects/sakura-ferralloys/img_3949.jpg', caption: 'Industrial Ceremony Staging & Marquee' },
             { src: '/projects/sakura-ferralloys/img_3997.jpg', caption: 'Groundbreaking Setup & VIP Seating' },
+            { src: '/projects/sakura-ferralloys/img_3998.jpg', caption: 'Ceremonial Stage & Canopy' },
             { src: '/projects/sakura-ferralloys/img_4003.jpg', caption: 'Site Technical Production' },
-        ],
-    },
-    {
-        id: 'seb-smart-farming',
-        title: 'Sarawak Energy (SEB) Smart Farming Launch',
-        client: 'Sarawak Energy (SEB)',
-        category: 'Corporate & Broadcast',
-        location: 'SMK Bakun & SMK Belaga, Sarawak',
-        summary:
-            'Bidirectional remote live stream connecting SMK Bakun & SMK Belaga via dual Starlink satellite kits, multi-cam switching, and synchronized LED stage backdrops.',
-        tags: ['Dual Starlink', 'Bidirectional Stream', 'Multi-Cam Switching', 'Remote Site'],
-        photos: [
-            { src: '/project_av_setup.png', caption: 'Multi-Cam Switching & Live Broadcast Desk' },
-            { src: '/project_led_concert.png', caption: 'Synchronized LED Stage Visuals' },
-        ],
-    },
-    {
-        id: 'rahabco-pickleball',
-        title: 'RAHABCO 30th Anniversary & Bintulu Pickleball Championships',
-        client: 'RAHABCO / Regional Sports Committees',
-        category: 'Sports & Tech',
-        location: 'Bintulu, Sarawak',
-        summary:
-            'Custom ZTOEvent OS lucky draw wheels, QR check-in portals, and ZTO Arena real-time court scoring, digital brackets, and live tournament graphics driven directly to LED walls.',
-        tags: ['ZTOEvent OS', 'ZTO Arena', 'Live Scoring', 'LED Graphics'],
-        photos: [
-            { src: '/project_pickleball_open.png', caption: 'Bintulu Pickleball Open Powered by ZTO Arena' },
-            { src: '/project_samalaju_championship.png', caption: 'Live Court Scoring & Tournament Broadcast' },
-            { src: '/project_arena_tech.png', caption: 'Real-Time Digital Brackets & Control' },
         ],
     },
     {
         id: 'roadshow-launches',
         title: 'Isuzu Mega Roadshow & MIDEA 18-Outlet Launch',
         client: 'Isuzu / MIDEA Malaysia',
-        category: 'Corporate & Broadcast',
+        category: 'Corporate & Events',
         location: 'Sarawak Statewide',
         summary:
             'High-impact retail activation and multi-outlet synchronized launch production featuring modular lighting, LED display towers, PA systems, and live broadcast feeds.',
@@ -213,18 +183,35 @@ const CASE_STUDIES: CaseStudy[] = [
         ],
     },
     {
+        id: 'kemena-pacific-hospital',
+        title: 'Kemena Pacific Hospital Rename Ceremony',
+        client: 'Kemena Pacific Hospital',
+        category: 'Gov & Expos',
+        location: 'Bintulu, Sarawak',
+        summary:
+            'Official hospital rename and launching ceremony with turnkey stage setup, LED visual backdrop, PA system, and VIP protocol coordination.',
+        tags: ['Official Launch', 'Stage & LED', 'PA System', 'VIP Protocol'],
+        photos: [
+            { src: '/projects/kemena-pacific-hospital-rename-ceremony/photos/img_01.jpg', caption: 'Official Rename Ceremony Setup' },
+            { src: '/projects/kemena-pacific-hospital-rename-ceremony/photos/img_02.jpg', caption: 'Stage & VIP Seating Layout' },
+            { src: '/projects/kemena-pacific-hospital-rename-ceremony/photos/img_03.jpg', caption: 'Ceremony Production Coverage' },
+            { src: '/projects/kemena-pacific-hospital-rename-ceremony/photos/img_04.jpg', caption: 'Event Infrastructure & Signage' },
+        ],
+    },
+    {
         id: 'corporate-galas',
-        title: 'Corporate Galas & Executive Dinners',
-        client: 'PETRONAS Langkawi / Energy & Corporate Clients',
-        category: 'Corporate & Broadcast',
+        title: 'PETRONAS Langkawi & Executive Corporate Events',
+        client: 'PETRONAS / Energy & Corporate Clients',
+        category: 'Corporate & Events',
         location: 'Bintulu & Nationwide',
         summary:
-            'Full-production gala dinners and award ceremonies combining precision lighting, wide-format LED stages, show calling, and seamless entertainment cues.',
-        tags: ['Gala Production', 'Stage Lighting', 'Show Calling', 'VIP Protocol'],
+            'Full-production corporate showcases and executive events combining precision staging, sound reinforcement, lighting, and seamless show management.',
+        tags: ['Corporate Showcase', 'Stage Lighting', 'Show Calling', 'VIP Protocol'],
         photos: [
-            { src: '/project_corporate_gala.png', caption: 'Executive Gala Stage & Lighting' },
             { src: '/projects/petronas-langkawi/01-8.webp', caption: 'PETRONAS Event Showcase' },
             { src: '/projects/petronas-langkawi/02-10.webp', caption: 'Corporate Production Execution' },
+            { src: '/projects/petronas-langkawi/08-5.webp', caption: 'Event Environment & Staging' },
+            { src: '/projects/petronas-langkawi/10-6.webp', caption: 'Guest Experience & Production' },
         ],
     },
 ];
