@@ -580,7 +580,7 @@ export default function KpktAdminPage() {
               LPO Compliance Tracker (Internal Only)
             </div>
             <span className="rounded-full bg-amber-400/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-200 border border-amber-400/30">
-              ePerolehan Fee: 0.8% ({formatRM(KPKT_LPO_INFO.eperolehanFeeAmount)})
+              ePerolehan Fee: 8% ({formatRM(KPKT_LPO_INFO.eperolehanFeeAmount)})
             </span>
           </div>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">

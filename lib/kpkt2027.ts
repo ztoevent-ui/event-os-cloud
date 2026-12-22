@@ -104,9 +104,9 @@ export const KPKT_LPO_INFO = {
   contractValue: 150000,
   deliveryDeadline: '06 Jan 2027',
   invoiceDeadline: '11 Jan 2027',
-  eperolehanFeeRate: 0.008,
-  eperolehanFeeAmount: 1200,
-  netPayout: 148800,
+  eperolehanFeeRate: 0.08,
+  eperolehanFeeAmount: 12000,
+  netPayout: 138000,
 };
 
 export const VEHICLE_STATUS_META: Record<
